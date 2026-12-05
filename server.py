@@ -599,9 +599,9 @@ def optimize_uploaded_image(raw_bytes: bytes, filename: str, kind: str = "photo"
     if not PIL_AVAILABLE or ext == ".gif" or not raw_bytes:
         return raw_bytes, filename
 
-    max_side = 512 if kind == "avatar" else 1920
-    quality = 88 if kind == "avatar" else 84
-    passthrough_limit = 160 * 1024 if kind == "avatar" else 950 * 1024
+    max_side = 640 if kind == "avatar" else 1920
+    quality = 92 if kind == "avatar" else 84
+    passthrough_limit = 220 * 1024 if kind == "avatar" else 950 * 1024
 
     try:
         with PILImage.open(io.BytesIO(raw_bytes)) as img:
@@ -715,6 +715,7 @@ def build_doc_viewer_html(doc: dict) -> str:
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>{title} – Xem tài liệu</title>
+  <link rel="icon" type="image/png" href="/logo-ttt.png" />
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <style>
     * {{ box-sizing: border-box; }}

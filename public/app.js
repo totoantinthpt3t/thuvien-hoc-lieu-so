@@ -1278,15 +1278,18 @@ function renderEditorActivitiesManage() {
           <button type="button" class="reorder-btn" data-move-act="${idx}" data-dir="-1" ${idx === 0 ? "disabled" : ""} title="Đưa lên trước">▲</button>
           <button type="button" class="reorder-btn" data-move-act="${idx}" data-dir="1" ${idx === total - 1 ? "disabled" : ""} title="Đưa xuống sau">▼</button>
         </div>
-        <div style="flex:1; display:grid; grid-template-columns:1fr 1fr; gap:8px;">
-          <input class="act-edit-name" value="${escapeHtml(a.name)}" placeholder="Tên hoạt động" style="padding:7px 10px; border:1px solid #cbd5e1; border-radius:8px; font-size:0.86rem; font-weight:600;" />
-          <select class="act-edit-layout" style="padding:7px 10px; border:1px solid #cbd5e1; border-radius:8px; font-size:0.84rem;">
-            <option value="zigzag" ${a.layout_type === "zigzag" ? "selected" : ""}>Ảnh xen kẽ Trái – Phải</option>
-            <option value="lesson_group" ${a.layout_type === "lesson_group" ? "selected" : ""}>Chia theo giáo viên</option>
-          </select>
+        <div style="flex:1; display:flex; flex-direction:column; gap:6px; min-width:0;">
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+            <input class="act-edit-name" value="${escapeHtml(a.name)}" placeholder="Tên hoạt động" style="padding:7px 10px; border:1px solid #cbd5e1; border-radius:8px; font-size:0.86rem; font-weight:600;" />
+            <select class="act-edit-layout" style="padding:7px 10px; border:1px solid #cbd5e1; border-radius:8px; font-size:0.84rem;">
+              <option value="zigzag" ${a.layout_type === "zigzag" ? "selected" : ""}>Ảnh xen kẽ Trái – Phải</option>
+              <option value="lesson_group" ${a.layout_type === "lesson_group" ? "selected" : ""}>Chia theo giáo viên</option>
+            </select>
+          </div>
+          <input class="act-edit-desc" value="${escapeHtml(a.description || "")}" placeholder="Chú thích ngắn gọn hiển thị ở Trang chủ (có thể bỏ trống)..." style="padding:6px 10px; border:1px solid #e2e8f0; border-radius:8px; font-size:0.82rem; color:#475569; background:#f8fafc;" />
         </div>
         <div class="tbl-actions">
-          <button type="button" class="tbl-icon-btn" data-save-act="${a.id}" title="Lưu tên hoạt động">✓</button>
+          <button type="button" class="tbl-icon-btn" data-save-act="${a.id}" title="Lưu hoạt động">✓</button>
           <button type="button" class="tbl-icon-btn danger" data-del-act="${a.id}" title="Xóa hoạt động">${ICON_X}</button>
         </div>
       </div>
@@ -1330,16 +1333,20 @@ function renderEditorActivitiesManage() {
       const row = btn.closest("[data-act-row]");
       const name = row.querySelector(".act-edit-name").value.trim();
       const layout_type = row.querySelector(".act-edit-layout").value;
+      const description = row.querySelector(".act-edit-desc").value.trim();
+      modalProgress.start("activityEditorModal");
       try {
         await apiFetch(`/api/activities/${id}`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ name, layout_type }),
+          body: JSON.stringify({ name, layout_type, description }),
         });
-        showToast("Đã cập nhật tên hoạt động!", "success");
         await loadPublicData();
-        openActivityEditor(name);
+        modalProgress.done("activityEditorModal");
+        showToast("Đã cập nhật hoạt động!", "success");
+        renderEditorActivitiesManage();
       } catch (err) {
+        modalProgress.fail("activityEditorModal");
         showToast(err.message, "error");
       }
     });
@@ -2433,7 +2440,7 @@ async function uploadDirectToSupabase(bucket, fileOrBlob, filenameOverride = nul
 function applyCroppedAvatar() {
   const c = state.cropper;
   if (!c.img || !c.target) return;
-  const outSize = 400;
+  const outSize = 640;
   const circleDia = 224;
   const ratio = outSize / circleDia;
   const canvas = document.createElement("canvas");
@@ -2468,11 +2475,11 @@ function applyCroppedAvatar() {
       if (webpBlob && webpBlob.type === "image/webp") {
         finalize(webpBlob, "webp");
       } else {
-        canvas.toBlob((jpgBlob) => finalize(jpgBlob, "jpg"), "image/jpeg", 0.88);
+        canvas.toBlob((jpgBlob) => finalize(jpgBlob, "jpg"), "image/jpeg", 0.93);
       }
     },
     "image/webp",
-    0.88
+    0.93
   );
 }
 

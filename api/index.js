@@ -376,6 +376,7 @@ function buildDocViewerHtml(doc) {
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>${title} – Thư Viện Học Liệu Số</title>
+  <link rel="icon" type="image/png" href="/logo-ttt.png" />
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <style>
     * { box-sizing: border-box; }

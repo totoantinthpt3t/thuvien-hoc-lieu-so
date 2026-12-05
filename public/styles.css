@@ -1133,11 +1133,11 @@ button, input, select, textarea {
 
 .roster-member-item {
   position: relative;
-  padding: 26px 32px;
+  padding: 20px 28px;
   display: flex;
   flex-direction: row;
   align-items: center;
-  gap: 20px;
+  gap: 18px;
   text-align: left;
   background: transparent;
 }
@@ -1180,19 +1180,19 @@ button, input, select, textarea {
 }
 
 .member-avatar-ring {
-  width: 112px;
-  height: 112px;
+  width: 94px;
+  height: 94px;
   border-radius: 50%;
-  padding: 3.5px;
+  padding: 3px;
   background: linear-gradient(135deg, #cbd5e1, #e2e8f0);
-  box-shadow: 0 6px 18px rgba(11, 44, 84, 0.09);
+  box-shadow: 0 5px 15px rgba(11, 44, 84, 0.08);
   flex-shrink: 0;
 }
 
 .member-card.is-featured .member-avatar-ring {
-  width: 132px;
-  height: 132px;
-  padding: 4px;
+  width: 114px;
+  height: 114px;
+  padding: 3.5px;
 }
 
 .tier-head .member-avatar-ring {
