@@ -46,6 +46,8 @@ const state = {
   // Folder Tree selection for Kho học liệu
   docTreeYear: "all",
   docTreeCat: "all",
+  docKtdgType: "Hướng dẫn ôn tập",
+  docKtdgSubject: "Môn Toán",
   expandedYears: new Set(),
   docSearch: "",
 
@@ -1698,11 +1700,49 @@ function openProfileModal() {
 }
 
 /* -------------------- Render: Kho học liệu with Left Folder Tree (Item 1, 2, 7!) -------------------- */
+const KTDG_TYPES = ["Hướng dẫn ôn tập", "Đề kiểm tra"];
+const KTDG_SUBJECTS = ["Môn Toán", "Môn Tin"];
+
+function isKtdgCategory(cat) {
+  const s = String(cat || "").toLowerCase();
+  return s.includes("kiểm tra") && s.includes("đánh giá");
+}
+
+function parseKtdgCode(code) {
+  const parts = String(code || "").split("|").map((x) => x.trim());
+  const type = KTDG_TYPES.includes(parts[0]) ? parts[0] : KTDG_TYPES[0];
+  const subject = KTDG_SUBJECTS.includes(parts[1]) ? parts[1] : KTDG_SUBJECTS[0];
+  return { type, subject };
+}
+
+function setDocKtdgType(val) {
+  const v = KTDG_TYPES.includes(val) ? val : KTDG_TYPES[0];
+  if ($("#docKtdgTypeInput")) $("#docKtdgTypeInput").value = v;
+  $$("#docKtdgTypeSegs .seg-opt").forEach((b) => {
+    b.classList.toggle("active", b.dataset.ktdgTypeOpt === v);
+  });
+}
+
+function setDocKtdgSubject(val) {
+  const v = KTDG_SUBJECTS.includes(val) ? val : KTDG_SUBJECTS[0];
+  if ($("#docKtdgSubjectInput")) $("#docKtdgSubjectInput").value = v;
+  $$("#docKtdgSubjectSegs .seg-opt").forEach((b) => {
+    b.classList.toggle("active", b.dataset.ktdgSubOpt === v);
+  });
+}
+
+function syncKtdgModalFields(cat) {
+  const box = $("#docKtdgFields");
+  if (!box) return;
+  box.classList.toggle("hidden", !isKtdgCategory(cat));
+}
+
 function setDocCategorySeg(cat) {
   $("#docCategoryInput").value = cat;
   $$("#docCategorySegs .seg-opt").forEach((b) => {
     b.classList.toggle("active", b.dataset.docCatOpt === cat);
   });
+  syncKtdgModalFields(cat);
 }
 
 function getDocFolderNames() {
@@ -1715,16 +1755,18 @@ function getDocFolderNames() {
 function renderDocCategorySegs(activeCat) {
   const wrap = $("#docCategorySegs");
   const cats = getDocFolderNames();
+  const chosen = cats.includes(activeCat) ? activeCat : (cats[0] || "Biên bản họp tổ");
   wrap.innerHTML = cats
     .map(
       (cat) =>
-        `<button type="button" class="seg-opt ${cat === activeCat ? "active" : ""}" data-doc-cat-opt="${escapeHtml(cat)}">${escapeHtml(cat)}</button>`
+        `<button type="button" class="seg-opt ${cat === chosen ? "active" : ""}" data-doc-cat-opt="${escapeHtml(cat)}">${escapeHtml(cat)}</button>`
     )
     .join("");
   wrap.querySelectorAll(".seg-opt").forEach((btn) => {
     btn.addEventListener("click", () => setDocCategorySeg(btn.dataset.docCatOpt));
   });
-  $("#docCategoryInput").value = cats.includes(activeCat) ? activeCat : (cats[0] || "Biên bản họp tổ");
+  $("#docCategoryInput").value = chosen;
+  syncKtdgModalFields(chosen);
 }
 
 function openFolderManagerModal() {
@@ -1926,6 +1968,9 @@ function openDocModal(docId = null) {
     $("#docSubmitBtn").textContent = "Lưu cập nhật";
     $("#docIdInput").value = d.id;
     renderDocCategorySegs(d.category || defaultCat);
+    const parsedKtdg = parseKtdgCode(d.code);
+    setDocKtdgType(parsedKtdg.type);
+    setDocKtdgSubject(parsedKtdg.subject);
     $("#docTitleInput").value = d.title || "";
     populateSchoolYearSelect($("#docYearInput"), d.school_year || state.realtime.current_school_year);
     $("#docSummaryInput").value = d.summary || "";
@@ -1936,6 +1981,8 @@ function openDocModal(docId = null) {
     $("#docSubmitBtn").textContent = "Lưu vào Kho học liệu";
     $("#docIdInput").value = "";
     renderDocCategorySegs(state.docTreeCat !== "all" ? state.docTreeCat : defaultCat);
+    setDocKtdgType(state.docKtdgType);
+    setDocKtdgSubject(state.docKtdgSubject);
     populateSchoolYearSelect(
       $("#docYearInput"),
       state.docTreeYear !== "all" ? state.docTreeYear : state.realtime.current_school_year
@@ -2031,12 +2078,64 @@ function renderDocuments() {
     .map((p, i) => (i === 0 ? escapeHtml(p) : `<span class="sep">/</span> ${escapeHtml(p)}`))
     .join(" ");
 
-  const q = state.docSearch.trim().toLowerCase();
-  const filtered = state.documents.filter((d) => {
+  const inKtdg = isKtdgCategory(state.docTreeCat);
+  const ktdgBar = $("#docKtdgSubbar");
+
+  const baseInFolder = state.documents.filter((d) => {
     if (state.docTreeYear !== "all" && (d.school_year || state.realtime.current_school_year) !== state.docTreeYear) return false;
     if (state.docTreeCat !== "all" && d.category !== state.docTreeCat) return false;
+    return true;
+  });
+
+  if (ktdgBar) {
+    if (inKtdg) {
+      ktdgBar.classList.remove("hidden");
+      const typeBtns = KTDG_TYPES.map((t) => {
+        const cnt = baseInFolder.filter((d) => parseKtdgCode(d.code).type === t).length;
+        const active = state.docKtdgType === t ? "active" : "";
+        return `<button type="button" class="ktdg-type-btn ${active}" data-ktdg-type="${escapeHtml(t)}"><span>${escapeHtml(t)}</span><span class="ktdg-count">${cnt}</span></button>`;
+      }).join("");
+
+      const subBtns = KTDG_SUBJECTS.map((s) => {
+        const cnt = baseInFolder.filter((d) => {
+          const p = parseKtdgCode(d.code);
+          return p.type === state.docKtdgType && p.subject === s;
+        }).length;
+        const active = state.docKtdgSubject === s ? "active" : "";
+        return `<button type="button" class="ktdg-sub-btn ${active}" data-ktdg-sub="${escapeHtml(s)}">${escapeHtml(s)} (${cnt})</button>`;
+      }).join("");
+
+      ktdgBar.innerHTML = `
+        <div class="doc-ktdg-left">${typeBtns}</div>
+        <div class="doc-ktdg-right">${subBtns}</div>
+      `;
+
+      ktdgBar.querySelectorAll("[data-ktdg-type]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          state.docKtdgType = btn.dataset.ktdgType;
+          renderDocuments();
+        });
+      });
+      ktdgBar.querySelectorAll("[data-ktdg-sub]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          state.docKtdgSubject = btn.dataset.ktdgSub;
+          renderDocuments();
+        });
+      });
+    } else {
+      ktdgBar.classList.add("hidden");
+      ktdgBar.innerHTML = "";
+    }
+  }
+
+  const q = state.docSearch.trim().toLowerCase();
+  const filtered = baseInFolder.filter((d) => {
+    if (inKtdg) {
+      const p = parseKtdgCode(d.code);
+      if (p.type !== state.docKtdgType || p.subject !== state.docKtdgSubject) return false;
+    }
     if (q) {
-      const hay = `${d.title} ${d.summary} ${d.uploaded_by_name} ${d.category} ${d.school_year}`.toLowerCase();
+      const hay = `${d.title} ${d.summary} ${d.uploaded_by_name} ${d.category} ${d.school_year} ${d.code || ""}`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;
@@ -2059,11 +2158,19 @@ function renderDocuments() {
       const canModify =
         isAdminUser() || (isTeacherUser() && d.uploaded_by === state.user.id);
       const docFiles = getDocFiles(d);
+      const ktdgBadges =
+        !inKtdg && isKtdgCategory(d.category) && d.code
+          ? (() => {
+              const p = parseKtdgCode(d.code);
+              return `<span class="badge badge-code">${escapeHtml(p.type)}</span><span class="badge badge-code">${escapeHtml(p.subject)}</span>`;
+            })()
+          : "";
       return `
         <article class="doc-item">
           <div class="doc-main">
             <div class="doc-badges">
               <span class="badge badge-cat">${escapeHtml(d.category)}</span>
+              ${ktdgBadges}
               <span class="badge badge-code">Năm học ${escapeHtml(d.school_year || state.realtime.current_school_year)}</span>
               ${docFiles.length > 1 ? `<span class="badge badge-files">${docFiles.length} tệp</span>` : ""}
             </div>
@@ -3435,6 +3542,13 @@ function bindEvents() {
     showToast("Đã đăng xuất khỏi hệ thống.");
   });
 
+  $$("#docKtdgTypeSegs .seg-opt").forEach((btn) => {
+    btn.addEventListener("click", () => setDocKtdgType(btn.dataset.ktdgTypeOpt));
+  });
+  $$("#docKtdgSubjectSegs .seg-opt").forEach((btn) => {
+    btn.addEventListener("click", () => setDocKtdgSubject(btn.dataset.ktdgSubOpt));
+  });
+
   // Queue multiple files for document upload / edit
   $("#docFileInput")?.addEventListener("change", (e) => {
     const picked = Array.from(e.target.files || []);
@@ -3475,8 +3589,13 @@ function bindEvents() {
           modalProgress.set("uploadDocModal", 84);
         }
         const finalFiles = [...existingFiles, ...uploadedNew];
+        const catVal = $("#docCategoryInput").value;
+        const codeVal = isKtdgCategory(catVal)
+          ? `${$("#docKtdgTypeInput").value}|${$("#docKtdgSubjectInput").value}`
+          : "";
         const payload = {
-          category: $("#docCategoryInput").value,
+          code: codeVal,
+          category: catVal,
           title: $("#docTitleInput").value.trim(),
           school_year: $("#docYearInput").value,
           summary: $("#docSummaryInput").value.trim(),
@@ -3489,8 +3608,13 @@ function bindEvents() {
           body: JSON.stringify(payload),
         });
       } else {
+        const catVal = $("#docCategoryInput").value;
+        const codeVal = isKtdgCategory(catVal)
+          ? `${$("#docKtdgTypeInput").value}|${$("#docKtdgSubjectInput").value}`
+          : "";
         const fd = new FormData();
-        fd.append("category", $("#docCategoryInput").value);
+        fd.append("code", codeVal);
+        fd.append("category", catVal);
         fd.append("title", $("#docTitleInput").value.trim());
         fd.append("school_year", $("#docYearInput").value);
         fd.append("summary", $("#docSummaryInput").value.trim());

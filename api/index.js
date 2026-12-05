@@ -1018,7 +1018,7 @@ export default async function handler(req, res) {
           method: "POST",
           prefer: "return=representation",
           body: {
-            code: "",
+            code: String(data.code || "").trim(),
             title,
             category: String(data.category || "Biên bản họp tổ").trim(),
             school_year: String(data.school_year || rt.current_school_year).trim(),
@@ -1070,6 +1070,7 @@ export default async function handler(req, res) {
           method: "PATCH",
           prefer: "return=representation",
           body: {
+            code: data.code !== undefined ? String(data.code).trim() : (cur.code || ""),
             title: String(data.title || cur.title).trim(),
             category: String(data.category || cur.category).trim(),
             school_year: String(data.school_year || cur.school_year).trim(),

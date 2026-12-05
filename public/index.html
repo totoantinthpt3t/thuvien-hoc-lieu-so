@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/styles.css?v=25" />
+  <link rel="stylesheet" href="/styles.css?v=26" />
 </head>
 <body>
   <!-- ==================== HEADER ==================== -->
@@ -281,6 +281,7 @@
                   <input type="text" id="docSearchInput" placeholder="Tìm theo tiêu đề, người đăng..." />
                 </div>
               </div>
+              <div class="doc-ktdg-subbar hidden" id="docKtdgSubbar"></div>
               <div class="doc-list" id="docList"></div>
             </div>
           </div>
@@ -783,6 +784,25 @@
             </div>
           </div>
 
+          <div class="form-row-2 hidden" id="docKtdgFields">
+            <div class="field">
+              <label>Phân loại Kiểm tra đánh giá *</label>
+              <input type="hidden" id="docKtdgTypeInput" value="Hướng dẫn ôn tập" />
+              <div class="seg-options" id="docKtdgTypeSegs">
+                <button type="button" class="seg-opt active" data-ktdg-type-opt="Hướng dẫn ôn tập">Hướng dẫn ôn tập</button>
+                <button type="button" class="seg-opt" data-ktdg-type-opt="Đề kiểm tra">Đề kiểm tra</button>
+              </div>
+            </div>
+            <div class="field">
+              <label>Môn học *</label>
+              <input type="hidden" id="docKtdgSubjectInput" value="Môn Toán" />
+              <div class="seg-options" id="docKtdgSubjectSegs">
+                <button type="button" class="seg-opt active" data-ktdg-sub-opt="Môn Toán">Môn Toán</button>
+                <button type="button" class="seg-opt" data-ktdg-sub-opt="Môn Tin">Môn Tin</button>
+              </div>
+            </div>
+          </div>
+
           <div class="field">
             <label>Tiêu đề tài liệu *</label>
             <input name="title" id="docTitleInput" required placeholder="VD: Biên bản họp tổ chuyên môn tháng 12..." />
@@ -1041,6 +1061,6 @@
 
   <div class="toast-container" id="toastContainer"></div>
 
-  <script src="/app.js?v=25"></script>
+  <script src="/app.js?v=26"></script>
 </body>
 </html>

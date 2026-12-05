@@ -1021,7 +1021,7 @@ class AppHandler(BaseHTTPRequestHandler):
                 dict(r)
                 for r in conn.execute(
                     """
-                    SELECT id, title, category, school_year, semester, doc_date,
+                    SELECT id, code, title, category, school_year, semester, doc_date,
                            summary, content, file_name, file_url, file_size,
                            uploaded_by, uploaded_by_name, created_at
                     FROM documents
@@ -1609,16 +1609,17 @@ class AppHandler(BaseHTTPRequestHandler):
 
             file_name, file_url, file_size, clean_files = serialize_doc_files(saved_files)
 
+            code_val = (fields.get("code") or "").strip()
             conn = get_db()
             cur = conn.execute(
                 """
                 INSERT INTO documents(
                     code, title, category, school_year, semester, doc_date, summary, content,
                     file_name, file_url, file_size, uploaded_by, uploaded_by_name, created_at
-                ) VALUES ('', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
-                    title, category, school_year, semester, doc_date, summary, content,
+                    code_val, title, category, school_year, semester, doc_date, summary, content,
                     file_name, file_url, file_size, user["id"], user["full_name"], now_iso()
                 ),
             )
@@ -1628,7 +1629,7 @@ class AppHandler(BaseHTTPRequestHandler):
             doc_row = dict(
                 conn.execute(
                     """
-                    SELECT id, title, category, school_year, semester, doc_date,
+                    SELECT id, code, title, category, school_year, semester, doc_date,
                            summary, content, file_name, file_url, file_size,
                            uploaded_by, uploaded_by_name, created_at
                     FROM documents WHERE id = ?
@@ -1718,21 +1719,22 @@ class AppHandler(BaseHTTPRequestHandler):
                         except Exception:
                             pass
 
+            code_val = (fields.get("code") if "code" in fields else (existing["code"] or "")).strip()
             conn.execute(
                 """
                 UPDATE documents
-                SET title = ?, category = ?, school_year = ?, semester = ?, doc_date = ?,
+                SET code = ?, title = ?, category = ?, school_year = ?, semester = ?, doc_date = ?,
                     summary = ?, content = ?, file_name = ?, file_url = ?, file_size = ?
                 WHERE id = ?
                 """,
-                (title, category, school_year, semester, doc_date, summary, content, file_name, file_url, file_size, did),
+                (code_val, title, category, school_year, semester, doc_date, summary, content, file_name, file_url, file_size, did),
             )
             log_action(conn, user, "Chỉnh sửa tài liệu", f"[{category} • {school_year}] {title}")
             conn.commit()
             doc_row = dict(
                 conn.execute(
                     """
-                    SELECT id, title, category, school_year, semester, doc_date,
+                    SELECT id, code, title, category, school_year, semester, doc_date,
                            summary, content, file_name, file_url, file_size,
                            uploaded_by, uploaded_by_name, created_at
                     FROM documents WHERE id = ?
