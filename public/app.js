@@ -1,0 +1,2725 @@
+/* ==========================================================================
+   THƯ VIỆN HỌC LIỆU SỐ - Frontend Application Logic (v5)
+   ========================================================================== */
+
+const state = {
+  currentRoute: "trang-chu",
+  user: null,
+  token: localStorage.getItem("hls_token") || null,
+  editMode: false, // Default across EVERY tab is clean Display Mode; click Pencil icon to enter Edit Mode!
+
+  settings: {},
+  cloudMode: false,
+  realtime: {
+    current_school_year: "2026 - 2027",
+    current_semester: "Học kỳ I",
+    available_school_years: ["2026 - 2027"],
+  },
+  activities: [],
+  docFolders: [],
+  members: [],
+  photos: [],
+  documents: [],
+  adminUsers: [],
+  adminLogs: [],
+
+  // Interactive Circular Avatar Cropper state
+  cropper: {
+    target: null, // 'member' | 'profile'
+    img: null,
+    scale: 1,
+    minScale: 1,
+    x: 0,
+    y: 0,
+    dragging: false,
+    startX: 0,
+    startY: 0,
+  },
+  croppedBlobs: {
+    member: null,
+    profile: null,
+  },
+
+  memberSubjectFilter: "all",
+  photoCatFilter: "all",
+
+  // Folder Tree selection for Kho học liệu
+  docTreeYear: "all",
+  docTreeCat: "all",
+  expandedYears: new Set(),
+  docSearch: "",
+
+  // Activity Editor state
+  edDeleteIds: new Set(),
+
+  slideIdx: 0,
+  slideTimer: null,
+  lightboxList: [],
+  lightboxIdx: 0,
+};
+
+const DOC_CATEGORIES = ["Biên bản họp tổ", "Sinh hoạt chuyên đề", "Kế hoạch & Hồ sơ", "Học liệu số"];
+const VALID_ROUTES = ["trang-chu", "gioi-thieu", "hoat-dong", "tai-lieu", "quan-tri"];
+const $ = (sel) => document.querySelector(sel);
+const $$ = (sel) => Array.from(document.querySelectorAll(sel));
+
+const ICON_PENCIL = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.83 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"/></svg>`;
+const ICON_EYE = `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>`;
+const ICON_X = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`;
+const ICON_ARROW_UP_RIGHT = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><line x1="7" y1="17" x2="17" y2="7"/><polyline points="7 7 17 7 17 17"/></svg>`;
+const ICON_FOLDER = `<svg class="tree-folder-icon" width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M10 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-8l-2-2z"/></svg>`;
+const ICON_CHEVRON = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"><polyline points="9 18 15 12 9 6"/></svg>`;
+
+/* -------------------- Helpers -------------------- */
+function escapeHtml(str) {
+  return String(str || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function getInitials(name) {
+  const parts = String(name || "").trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return "GV";
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return (parts[parts.length - 2][0] + parts[parts.length - 1][0]).toUpperCase();
+}
+
+function formatDateVN(isoDate) {
+  if (!isoDate) return "";
+  const m = String(isoDate).match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!m) return isoDate;
+  return `${m[3]}/${m[2]}/${m[1]}`;
+}
+
+function roleLabel(role) {
+  if (role === "admin") return "Admin";
+  if (role === "teacher") return "Giáo viên";
+  return "Khách";
+}
+
+function isAdminUser() {
+  return !!(state.user && state.user.role === "admin");
+}
+
+function isTeacherUser() {
+  return !!(state.user && state.user.role === "teacher");
+}
+
+// Trang chủ only enters edit mode when Admin toggles the header Pencil button
+function isHomeEditMode() {
+  return isAdminUser() && state.editMode;
+}
+
+function populateSchoolYearSelect(selectEl, selectedYear = null) {
+  const years = [...(state.realtime.available_school_years || [state.realtime.current_school_year])];
+  if (selectedYear && !years.includes(selectedYear)) years.push(selectedYear);
+  years.sort((a, b) => b.localeCompare(a));
+  selectEl.innerHTML = years
+    .map((y) => `<option value="${escapeHtml(y)}">Năm học ${escapeHtml(y)}</option>`)
+    .join("");
+  selectEl.value = selectedYear || state.realtime.current_school_year;
+}
+
+function showToast(msg, type = "info") {
+  const wrap = $("#toastContainer");
+  const el = document.createElement("div");
+  el.className = `toast toast-${type}`;
+  el.textContent = msg;
+  wrap.appendChild(el);
+  setTimeout(() => {
+    el.style.opacity = "0";
+    el.style.transform = "translateY(8px)";
+    el.style.transition = "0.25s ease";
+    setTimeout(() => el.remove(), 260);
+  }, 3600);
+}
+
+async function apiFetch(url, options = {}) {
+  const headers = new Headers(options.headers || {});
+  if (state.token) headers.set("Authorization", `Bearer ${state.token}`);
+  const res = await fetch(url, { ...options, headers });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const err = new Error(data.error || `Lỗi máy chủ (${res.status})`);
+    err.status = res.status;
+    throw err;
+  }
+  return data;
+}
+
+/* -------------------- Multi-Page Router -------------------- */
+function navigateTo(route, updateHash = true) {
+  if (!VALID_ROUTES.includes(route)) route = "trang-chu";
+  if (route === "tai-lieu" && !state.user) route = "trang-chu";
+  if (route === "quan-tri" && !isAdminUser()) route = "trang-chu";
+
+  state.currentRoute = route;
+  if (updateHash && window.location.hash !== `#${route}`) {
+    window.location.hash = `#${route}`;
+  }
+
+  $$(".page-view").forEach((view) => {
+    view.classList.toggle("active", view.id === `page-${route}`);
+  });
+
+  $$("#navLinks .nav-link").forEach((link) => {
+    link.classList.toggle("active", link.dataset.route === route);
+  });
+
+  $("#navLinks").classList.remove("mobile-open");
+  $("#accountDropdown").classList.remove("open");
+  window.scrollTo({ top: 0, behavior: "instant" });
+
+  // Re-evaluate header toggle visibility (only shown on Trang chủ for Admin!)
+  renderAuthUI();
+
+  if (route === "trang-chu") {
+    requestAnimationFrame(recalcAllStripShifts);
+  }
+}
+
+/* -------------------- Modals (Bulletproof Background Scroll Lock) -------------------- */
+let _isBodyScrollLocked = false;
+let _lockedScrollY = 0;
+
+function syncBodyModalLock() {
+  const hasOpen =
+    $$(".modal-backdrop.open").length > 0 ||
+    ($("#lightbox") && $("#lightbox").classList.contains("open"));
+
+  if (hasOpen && !_isBodyScrollLocked) {
+    _lockedScrollY = window.scrollY || window.pageYOffset || 0;
+    const sbWidth = window.innerWidth - document.documentElement.clientWidth;
+    document.documentElement.classList.add("modal-open");
+    document.body.classList.add("modal-open");
+    document.body.style.position = "fixed";
+    document.body.style.top = `-${_lockedScrollY}px`;
+    document.body.style.left = "0";
+    document.body.style.right = "0";
+    document.body.style.width = "100%";
+    if (sbWidth > 0) document.body.style.paddingRight = `${sbWidth}px`;
+    _isBodyScrollLocked = true;
+  } else if (!hasOpen && _isBodyScrollLocked) {
+    document.documentElement.classList.remove("modal-open");
+    document.body.classList.remove("modal-open");
+    document.body.style.position = "";
+    document.body.style.top = "";
+    document.body.style.left = "";
+    document.body.style.right = "";
+    document.body.style.width = "";
+    document.body.style.paddingRight = "";
+    _isBodyScrollLocked = false;
+    window.scrollTo({ top: _lockedScrollY, behavior: "instant" });
+  }
+}
+
+function guardModalWheel(e) {
+  if (!_isBodyScrollLocked) return;
+  const scrollable = e.target.closest(".modal-body");
+  if (!scrollable) {
+    e.preventDefault();
+    return;
+  }
+  const canScroll = scrollable.scrollHeight > scrollable.clientHeight + 1;
+  if (!canScroll) {
+    e.preventDefault();
+    return;
+  }
+  const atTop = scrollable.scrollTop <= 0 && e.deltaY < 0;
+  const atBottom =
+    scrollable.scrollTop + scrollable.clientHeight >= scrollable.scrollHeight - 1 && e.deltaY > 0;
+  if (atTop || atBottom) {
+    e.preventDefault();
+  }
+}
+
+function openModal(id) {
+  const el = document.getElementById(id);
+  if (el) {
+    el.classList.add("open");
+    const body = el.querySelector(".modal-body");
+    if (body) body.scrollTop = 0;
+    syncBodyModalLock();
+  }
+}
+
+function closeModal(id) {
+  const el = document.getElementById(id);
+  if (el) {
+    el.classList.remove("open");
+    syncBodyModalLock();
+  }
+}
+
+/* -------------------- Render: Settings & Branding -------------------- */
+function renderSettings() {
+  const s = state.settings;
+  const dept = s.department_name || "Tổ Toán – Tin";
+  const school = s.school_name || "Trường THPT Tôn Thất Tùng – Thành phố Đà Nẵng";
+  const shortSchool = school.split("–")[0].trim();
+  const year = state.realtime.current_school_year || s.school_year || "2026 - 2027";
+
+  document.title = `Thư Viện Học Liệu Số – ${dept} – ${shortSchool}`;
+  $("#headerDeptName").textContent = `${dept} • ${shortSchool}`;
+  $("#heroSchoolBadge").textContent = `Năm học ${year} • ${shortSchool}`;
+  $("#heroDeptTitle").textContent = dept;
+  if (s.hero_desc) $("#heroDescText").textContent = s.hero_desc;
+
+  $("#homeAboutHeading").textContent = `${dept} • ${shortSchool}`;
+  $("#homeAboutText").textContent = s.intro || "";
+  if (s.about_quote) $("#homeAboutQuote").textContent = `“${s.about_quote.replace(/^[“"]|[”"]$/g, "")}”`;
+  $("#warmPhotoCaption").textContent = `Tập thể thầy cô ${dept} • ${shortSchool}`;
+  $("#aboutPageIntro").textContent = s.about_page_intro || s.intro || "";
+
+  // Use admin-selected photo or first group photo for warm about card
+  const warmPhoto =
+    (s.about_photo_url && { image_url: s.about_photo_url }) ||
+    state.photos.find((p) => p.category === "20/11") ||
+    state.photos[0];
+  if (warmPhoto && $("#warmAboutPhoto")) {
+    $("#warmAboutPhoto").src = warmPhoto.image_url;
+  }
+
+  $("#footerDeptName").textContent = dept;
+  $("#footerSchoolName").textContent = school;
+  $("#footerSlogan").textContent = s.slogan || "KẾT NỐI TRI THỨC – LAN TỎA SÁNG TẠO – KIẾN TẠO TƯƠNG LAI";
+  $("#footerAddress").textContent = s.address || "[Chờ nhà trường cung cấp]";
+  $("#footerPhone").textContent = s.phone || "[Chờ cung cấp]";
+  $("#footerEmail").textContent = s.email || "[Chờ cung cấp]";
+  $("#footerCopyright").textContent = `© 2026 ${dept} – ${shortSchool}`;
+
+  if ($("#setDeptName")) {
+    $("#setDeptName").value = dept;
+    $("#setSchoolYear").value = `${year} (${state.realtime.current_semester})`;
+    $("#setSchoolName").value = school;
+    $("#setSlogan").value = s.slogan || "";
+    $("#setAddress").value = s.address || "";
+    $("#setPhone").value = s.phone || "";
+    $("#setEmail").value = s.email || "";
+    $("#setIntro").value = s.intro || "";
+  }
+}
+
+/* -------------------- Render: Home Hero Slider -------------------- */
+function renderHeroSlider() {
+  const slider = $("#heroSlider");
+  const dotsWrap = $("#sliderDots");
+  slider.querySelectorAll(".hero-slide").forEach((n) => n.remove());
+  dotsWrap.innerHTML = "";
+
+  // Deduplicate by image_url for hero showcase so each slide is distinct
+  const seen = new Set();
+  const featured = [];
+  for (const p of state.photos) {
+    if (!seen.has(p.image_url)) {
+      seen.add(p.image_url);
+      featured.push(p);
+    }
+    if (featured.length >= 8) break;
+  }
+  if (!featured.length) return;
+
+  featured.forEach((p, idx) => {
+    const slide = document.createElement("div");
+    slide.className = `hero-slide${idx === 0 ? " active" : ""}`;
+    slide.innerHTML = `
+      <img src="${p.image_url}" alt="${escapeHtml(p.title)}" />
+      <div class="hero-slide-overlay">
+        <span class="slide-tag">${escapeHtml(p.category)} • ${escapeHtml(p.school_year || state.realtime.current_school_year)}</span>
+        <h3 class="slide-caption">${escapeHtml(p.title)}</h3>
+        <span class="slide-date">${formatDateVN(p.event_date)}</span>
+      </div>
+    `;
+    slide.addEventListener("click", () => openLightbox(featured, idx));
+    slider.insertBefore(slide, slider.firstChild);
+
+    const dot = document.createElement("button");
+    dot.className = `slider-dot${idx === 0 ? " active" : ""}`;
+    dot.setAttribute("aria-label", `Ảnh ${idx + 1}`);
+    dot.addEventListener("click", () => goToSlide(idx));
+    dotsWrap.appendChild(dot);
+  });
+
+  state.slideIdx = 0;
+  startSlideAutoplay(featured.length);
+}
+
+function goToSlide(idx) {
+  const slides = $$("#heroSlider .hero-slide");
+  const dots = $$("#sliderDots .slider-dot");
+  if (!slides.length) return;
+  state.slideIdx = (idx + slides.length) % slides.length;
+  slides.forEach((s, i) => s.classList.toggle("active", i === state.slideIdx));
+  dots.forEach((d, i) => d.classList.toggle("active", i === state.slideIdx));
+}
+
+function startSlideAutoplay(count) {
+  if (state.slideTimer) clearInterval(state.slideTimer);
+  if (count <= 1) return;
+  state.slideTimer = setInterval(() => {
+    goToSlide(state.slideIdx + 1);
+  }, 4500);
+}
+
+/* -------------------- Render: Home Activity Strips (Smart Static Layout for <=3 photos, Marquee for >=4) -------------------- */
+function renderHomeCategoryStrips() {
+  const container = $("#homeCategoryStrips");
+  const showAdminEdit = isHomeEditMode();
+
+  const ordered = [...state.activities].sort((a, b) => {
+    const hasA = state.photos.some((p) => p.category === a.name) ? 0 : 1;
+    const hasB = state.photos.some((p) => p.category === b.name) ? 0 : 1;
+    if (hasA !== hasB) return hasA - hasB;
+    return (a.sort_order || 10) - (b.sort_order || 10);
+  });
+
+  container.innerHTML = ordered
+    .map((act, sIdx) => {
+      const catPhotos = state.photos.filter((p) => p.category === act.name);
+      const editActBtn = showAdminEdit
+        ? `<button type="button" class="icon-edit-square" data-home-edit-act="${escapeHtml(act.name)}" title="Chỉnh sửa ${escapeHtml(act.name)}" aria-label="Chỉnh sửa ${escapeHtml(act.name)}">${ICON_PENCIL}</button>`
+        : "";
+      const iconJumpBtn = `<button type="button" class="strip-icon-btn" data-jump-gallery="${escapeHtml(act.name)}" title="Xem ${escapeHtml(act.name)}" aria-label="Xem ${escapeHtml(act.name)}">${ICON_ARROW_UP_RIGHT}</button>`;
+      const rightActions = `<div style="display:flex; gap:8px; align-items:center;">${editActBtn}${iconJumpBtn}</div>`;
+
+      if (!catPhotos.length) {
+        return `
+          <div class="strip-block">
+            <div class="container">
+              <div class="strip-head">
+                <div>
+                  <h3 class="strip-title">${escapeHtml(act.name)}</h3>
+                  ${act.description ? `<p class="strip-desc">${escapeHtml(act.description)}</p>` : ""}
+                </div>
+                ${rightActions}
+              </div>
+              <div style="background:#fff; border:1.5px dashed var(--border-light); border-radius:var(--radius-lg); padding:20px 24px; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:14px;">
+                <span style="color:var(--text-secondary); font-size:0.9rem;">
+                  Chuyên mục <strong>${escapeHtml(act.name)}</strong> đang sẵn sàng cập nhật thêm hình ảnh hoạt động mới.
+                </span>
+                ${iconJumpBtn}
+              </div>
+            </div>
+          </div>
+        `;
+      }
+
+      // Item 1: Low-photo showcase layout (1-3 photos -> clean static editorial grid, NO fake duplicated marquee!)
+      if (catPhotos.length <= 3) {
+        const colsClass = `cols-${catPhotos.length}`;
+        return `
+          <div class="strip-block">
+            <div class="container">
+              <div class="strip-head">
+                <div>
+                  <h3 class="strip-title">${escapeHtml(act.name)}</h3>
+                  ${act.description ? `<p class="strip-desc">${escapeHtml(act.description)}</p>` : ""}
+                </div>
+                ${rightActions}
+              </div>
+              <div class="home-static-grid ${colsClass}">
+                ${catPhotos
+                  .map(
+                    (photo, origIdx) => `
+                    <div class="home-static-card" data-strip-cat="${escapeHtml(act.name)}" data-strip-idx="${origIdx}">
+                      <img src="${photo.image_url}" alt="${escapeHtml(photo.title)}" loading="lazy" />
+                      <div class="home-static-cap">
+                        <span class="home-static-year">${escapeHtml((photo.teacher_group && photo.teacher_group !== "__bottom_row__" ? photo.teacher_group : "") || photo.school_year || state.realtime.current_school_year)}</span>
+                        <div class="home-static-title">${escapeHtml(photo.title)}</div>
+                      </div>
+                    </div>
+                  `
+                  )
+                  .join("")}
+              </div>
+            </div>
+          </div>
+        `;
+      }
+
+      // >= 4 photos: silky-smooth 60fps seamless continuous marquee (2 identical groups -> -50% linear loop!)
+      const groupHtml = catPhotos
+        .map(
+          (photo, origIdx) => `
+          <div class="marquee-card" data-strip-cat="${escapeHtml(act.name)}" data-strip-idx="${origIdx}">
+            <img src="${photo.image_url}" alt="${escapeHtml(photo.title)}" loading="eager" decoding="async" />
+            <div class="marquee-card-cap">
+              <span class="marquee-card-cat">${escapeHtml((photo.teacher_group && photo.teacher_group !== "__bottom_row__" ? photo.teacher_group : "") || photo.school_year || state.realtime.current_school_year)}</span>
+              <div class="marquee-card-title">${escapeHtml(photo.title)}</div>
+            </div>
+          </div>
+        `
+        )
+        .join("");
+
+      const glideDuration = Math.max(26, Math.round(catPhotos.length * 6.5));
+
+      return `
+        <div class="strip-block">
+          <div class="container">
+            <div class="strip-head">
+              <div>
+                <h3 class="strip-title">${escapeHtml(act.name)}</h3>
+                ${act.description ? `<p class="strip-desc">${escapeHtml(act.description)}</p>` : ""}
+              </div>
+              ${rightActions}
+            </div>
+          </div>
+
+          <div class="marquee-viewport" data-strip-viewport="${sIdx}">
+            <div class="marquee-track ${sIdx % 2 === 1 ? "reverse" : ""}" style="--marquee-dur:${glideDuration}s" data-strip-track="${sIdx}">
+              <div class="marquee-group">${groupHtml}</div>
+              <div class="marquee-group" aria-hidden="true">${groupHtml}</div>
+            </div>
+          </div>
+        </div>
+      `;
+    })
+    .join("");
+
+  container.querySelectorAll(".marquee-card, .home-static-card").forEach((card) => {
+    card.addEventListener("click", () => {
+      const cat = card.dataset.stripCat;
+      const idx = Number(card.dataset.stripIdx);
+      const list = state.photos.filter((p) => p.category === cat);
+      openLightbox(list, idx);
+    });
+  });
+
+  container.querySelectorAll("[data-jump-gallery]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.photoCatFilter = btn.dataset.jumpGallery;
+      renderGallery();
+      navigateTo("hoat-dong");
+    });
+  });
+
+  container.querySelectorAll("[data-home-edit-act]").forEach((btn) => {
+    btn.addEventListener("click", () => openActivityEditor(btn.dataset.homeEditAct));
+  });
+
+  requestAnimationFrame(recalcAllStripShifts);
+}
+
+function recalcAllStripShifts() {
+  // Continuous -50% GPU marquee needs no JS pixel offset recalculation
+}
+
+/* -------------------- Helper: Match Teacher from state.members (for Thao giảng) -------------------- */
+function findMemberByTeacherGroup(label) {
+  const raw = String(label || "").split("–")[0].trim().toLowerCase();
+  if (!raw) return null;
+  const cleaned = raw.replace(/^(cô|thầy)\s+/i, "").trim();
+  // 1. Exact full_name match
+  let found = state.members.find(
+    (m) => m.full_name.trim().toLowerCase() === raw || m.full_name.trim().toLowerCase() === cleaned
+  );
+  if (found) return found;
+  // 2. Match by unique last word (avoid guessing when two teachers share the same last name, e.g. 2 Phươngs!)
+  const words = cleaned.split(/\s+/).filter(Boolean);
+  const lastWord = words[words.length - 1] || "";
+  if (!lastWord) return null;
+  const candidates = state.members.filter((m) => {
+    const fnWords = m.full_name.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    return fnWords[fnWords.length - 1] === lastWord;
+  });
+  return candidates.length === 1 ? candidates[0] : null;
+}
+
+function buildTeacherOptionsHtml(selectedVal = "") {
+  const matched = findMemberByTeacherGroup(selectedVal);
+  const effectiveVal = matched ? matched.full_name : (selectedVal || "");
+  const memberNames = state.members.map((m) => m.full_name);
+
+  let opts = `<option value="">-- Chọn giáo viên thao giảng --</option>`;
+  state.members.forEach((m) => {
+    const sel = effectiveVal === m.full_name ? "selected" : "";
+    opts += `<option value="${escapeHtml(m.full_name)}" ${sel}>${escapeHtml(m.full_name)} (${escapeHtml(m.subject)})</option>`;
+  });
+  if (effectiveVal && !memberNames.includes(effectiveVal)) {
+    opts += `<option value="${escapeHtml(effectiveVal)}" selected>${escapeHtml(effectiveVal)} (Ngoài danh sách)</option>`;
+  }
+  return opts;
+}
+
+function renderAvatarIntoEl(el, teacherName) {
+  if (!el) return;
+  const m = findMemberByTeacherGroup(teacherName);
+  if (m && m.avatar_url) {
+    el.style.background = "#ffffff";
+    el.innerHTML = `<img src="${m.avatar_url}" alt="${escapeHtml(m.full_name)}" />`;
+  } else {
+    el.style.background = (m && m.avatar_color) || "#0b2c54";
+    el.textContent = getInitials(teacherName || "GV");
+  }
+}
+
+/* -------------------- Render: Members (Page 2: Giới thiệu tổ — Leadership Cards + Fishbone Roster) -------------------- */
+function buildMemberInnerHtml(m, showInlineRoleChip = false) {
+  const avatarInner = m.avatar_url
+    ? `<img src="${m.avatar_url}" alt="${escapeHtml(m.full_name)}" />`
+    : `<div class="member-avatar-initials" style="background:${escapeHtml(m.avatar_color || "#0b2c54")}">${escapeHtml(getInitials(m.full_name))}</div>`;
+
+  const qualText = (m.qualification || "").trim();
+  const bioText = (m.bio || "").trim();
+  const specsClasses = [
+    "member-specs-horizontal",
+    !qualText ? "single-spec" : "",
+    !bioText ? "no-bio" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+
+  return `
+    <div class="member-portrait-col">
+      <div class="member-avatar-ring">${avatarInner}</div>
+    </div>
+    <div class="member-info-col">
+      ${showInlineRoleChip ? `<span class="member-role-chip">${escapeHtml(m.position)}</span>` : ""}
+      <h3 class="member-name">${escapeHtml(m.full_name)}</h3>
+      <div class="${specsClasses}">
+        <div class="member-spec-row">
+          <span class="member-spec-key">Môn dạy</span>
+          <span class="member-spec-val">${escapeHtml(m.subject)}</span>
+        </div>
+        ${
+          qualText
+            ? `<div class="member-spec-row">
+                 <span class="member-spec-key">Học vị</span>
+                 <span class="member-spec-val">${escapeHtml(qualText)}</span>
+               </div>`
+            : ""
+        }
+      </div>
+      ${bioText ? `<p class="member-bio">${escapeHtml(bioText)}</p>` : ""}
+    </div>
+  `;
+}
+
+function buildLeaderCardHtml(m) {
+  const tierClass = m.role_rank === 1 ? "tier-head" : "tier-deputy";
+  return `
+    <article class="member-card ${tierClass} is-featured">
+      <span class="leader-top-badge">${escapeHtml(m.position)}</span>
+      ${buildMemberInnerHtml(m, false)}
+    </article>
+  `;
+}
+
+function buildRosterSheetHtml(items, showLeaderChips = false) {
+  const n = items.length;
+  const lastRowStart = n % 2 === 0 ? n - 2 : n - 1;
+  return `
+    <div class="members-roster-sheet">
+      ${items
+        .map((m, idx) => {
+          const tierClass =
+            m.role_rank === 1 ? "tier-head" : m.role_rank === 2 ? "tier-deputy" : "tier-member";
+          const isLastRow = idx >= lastRowStart;
+          const showChip = showLeaderChips && m.role_rank <= 2;
+          return `
+            <article class="roster-member-item ${tierClass} ${isLastRow ? "is-last-row" : ""}">
+              ${buildMemberInnerHtml(m, showChip)}
+            </article>
+          `;
+        })
+        .join("")}
+    </div>
+  `;
+}
+
+function renderMembers() {
+  const pillsWrap = $("#memberFilterPills");
+  const subjects = Array.from(new Set(state.members.map((m) => m.subject).filter(Boolean)));
+  pillsWrap.innerHTML =
+    `<button class="pill-btn ${state.memberSubjectFilter === "all" ? "active" : ""}" data-subject="all">Tất cả</button>` +
+    subjects
+      .map(
+        (sub) =>
+          `<button class="pill-btn ${state.memberSubjectFilter === sub ? "active" : ""}" data-subject="${escapeHtml(sub)}">${escapeHtml(sub)}</button>`
+      )
+      .join("");
+
+  pillsWrap.querySelectorAll(".pill-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.memberSubjectFilter = btn.dataset.subject;
+      renderMembers();
+    });
+  });
+
+  const filtered =
+    state.memberSubjectFilter === "all"
+      ? state.members
+      : state.members.filter((m) => m.subject === state.memberSubjectFilter);
+
+  const grid = $("#membersGrid");
+
+  // Tab "Tất cả": Tổ trưởng & Tổ phó featured cards side-by-side on top; Tổ viên grouped into ONE unified fishbone sheet below!
+  if (state.memberSubjectFilter === "all") {
+    const leaders = filtered.filter((m) => m.role_rank <= 2);
+    const regular = filtered.filter((m) => m.role_rank > 2);
+    let html = "";
+    if (leaders.length) {
+      html += `<div class="members-leaders-row">${leaders.map((m) => buildLeaderCardHtml(m)).join("")}</div>`;
+    }
+    if (leaders.length && regular.length) {
+      html += `<div class="members-section-divider"><span>Đội ngũ Tổ viên</span></div>`;
+    }
+    if (regular.length) {
+      html += buildRosterSheetHtml(regular, false);
+    }
+    grid.innerHTML = html;
+    return;
+  }
+
+  // Subject tabs (Toán học / Tin học): everyone unified on equal horizontal footing inside ONE fishbone sheet!
+  grid.innerHTML = buildRosterSheetHtml(filtered, true);
+}
+
+function openMemberModal(memberId = null) {
+  $("#memberForm").reset();
+  $("#memberFormError").classList.add("hidden");
+  state.croppedBlobs.member = null;
+  const preview = $("#memberAvatarPreview");
+
+  if (memberId) {
+    const m = state.members.find((x) => x.id === memberId);
+    if (!m) return;
+    $("#memberModalTitle").textContent = "Cập nhật thông tin & Ảnh giáo viên";
+    $("#memberSubmitBtn").textContent = "Lưu cập nhật";
+    $("#memberIdInput").value = m.id;
+    $("#memberFullName").value = m.full_name || "";
+    $("#memberPosition").value = m.position || "Tổ viên";
+    $("#memberSubject").value = m.subject || "";
+    $("#memberQualification").value = m.qualification || "";
+    $("#memberBio").value = m.bio || "";
+    if (m.avatar_url) {
+      preview.innerHTML = `<img src="${m.avatar_url}" alt="" />`;
+    } else {
+      preview.style.background = m.avatar_color || "#0b2c54";
+      preview.textContent = getInitials(m.full_name);
+    }
+  } else {
+    $("#memberModalTitle").textContent = "Thêm giáo viên mới";
+    $("#memberSubmitBtn").textContent = "Thêm giáo viên";
+    $("#memberIdInput").value = "";
+    preview.style.background = "#0b2c54";
+    preview.textContent = "GV";
+  }
+
+  openModal("memberModal");
+}
+
+/* -------------------- Render: Ảnh hoạt động (Zig-Zag + Teacher-Grouped Dự giờ + Unified Editor!) -------------------- */
+function renderGallery() {
+  const pillsWrap = $("#photoFilterPills");
+  const actNames = state.activities.map((a) => a.name);
+
+  pillsWrap.innerHTML =
+    `<button class="pill-btn ${state.photoCatFilter === "all" ? "active" : ""}" data-cat="all">Tất cả</button>` +
+    actNames
+      .map(
+        (name) =>
+          `<button class="pill-btn ${state.photoCatFilter === name ? "active" : ""}" data-cat="${escapeHtml(name)}">${escapeHtml(name)}</button>`
+      )
+      .join("");
+
+  pillsWrap.querySelectorAll(".pill-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.photoCatFilter = btn.dataset.cat;
+      renderGallery();
+    });
+  });
+
+  const isCategoryView = state.photoCatFilter !== "all";
+  const currentAct = state.activities.find((a) => a.name === state.photoCatFilter);
+  const filtered = isCategoryView
+    ? state.photos.filter((p) => p.category === state.photoCatFilter)
+    : state.photos;
+
+  const container = $("#galleryContainer");
+  const canEdit = isAdminUser() || isTeacherUser();
+
+  if (!filtered.length) {
+    container.innerHTML = `
+      <div class="empty-state-box">
+        <div class="empty-state-icon">
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+        </div>
+        <h4 style="margin:0 0 6px; color:var(--navy-950);">Chưa có ảnh trong mục "${escapeHtml(state.photoCatFilter)}"</h4>
+        <p style="margin:0 0 16px; color:var(--text-secondary); font-size:0.9rem;">
+          ${canEdit ? "Nhấn nút bên dưới để mở trình chỉnh sửa và tải ảnh lên cho hoạt động này." : "Hình ảnh sẽ sớm được tập thể tổ cập nhật trong thời gian tới."}
+        </p>
+        ${
+          canEdit
+            ? `<button class="btn btn-accent btn-sm" id="emptyOpenEditorBtn">Chỉnh sửa &amp; thêm ảnh</button>`
+            : ""
+        }
+      </div>
+    `;
+    const eb = $("#emptyOpenEditorBtn");
+    if (eb) eb.addEventListener("click", () => openActivityEditor(state.photoCatFilter));
+    return;
+  }
+
+  // Group by school year (only years that actually have photos)
+  const yearMap = new Map();
+  filtered.forEach((p) => {
+    const yr = p.school_year || state.realtime.current_school_year;
+    if (!yearMap.has(yr)) yearMap.set(yr, []);
+    yearMap.get(yr).push(p);
+  });
+  const sortedYears = Array.from(yearMap.keys()).sort((a, b) => b.localeCompare(a));
+
+  // Keep a lookup map for Lightbox scopes
+  const lbRegistry = new Map();
+
+  container.innerHTML = sortedYears
+    .map((year) => {
+      const photosInYear = yearMap.get(year);
+
+      // 1. Teacher-grouped showcase (Tiết dự giờ)
+      if (isCategoryView && currentAct && currentAct.layout_type === "lesson_group") {
+        const teacherMap = new Map();
+        photosInYear.forEach((p) => {
+          const tg = (p.teacher_group || "Giáo viên thao giảng").trim();
+          if (!teacherMap.has(tg)) teacherMap.set(tg, []);
+          teacherMap.get(tg).push(p);
+        });
+
+        const groupsHtml = Array.from(teacherMap.entries())
+          .map(([teacherLabel, tPhotos], gIdx) => {
+            const scopeKey = `lg_${year}_${gIdx}`;
+            lbRegistry.set(scopeKey, tPhotos);
+            const firstDate = formatDateVN(tPhotos[0]?.event_date);
+            const matchedMember = findMemberByTeacherGroup(teacherLabel);
+            const displayName = matchedMember ? matchedMember.full_name : teacherLabel;
+            const avatarContent =
+              matchedMember && matchedMember.avatar_url
+                ? `<img src="${matchedMember.avatar_url}" alt="${escapeHtml(displayName)}" />`
+                : escapeHtml(getInitials(displayName.split("–")[0]));
+            const metaParts = [];
+            if (matchedMember && matchedMember.subject) metaParts.push(matchedMember.subject);
+            metaParts.push(firstDate ? "Ngày thao giảng: " + firstDate : "Tiết dạy minh họa");
+
+            return `
+              <div class="lesson-teacher-block">
+                <div class="lesson-teacher-head">
+                  <div class="lesson-teacher-id">
+                    <div class="lesson-teacher-avatar" ${matchedMember && !matchedMember.avatar_url ? `style="background:${escapeHtml(matchedMember.avatar_color || "#0b2c54")}"` : ""}>${avatarContent}</div>
+                    <div>
+                      <h3 class="lesson-teacher-name">${escapeHtml(displayName)}</h3>
+                      <div class="lesson-teacher-meta">${escapeHtml(metaParts.join(" • "))}</div>
+                    </div>
+                  </div>
+                </div>
+                <div class="lesson-photos-grid">
+                  ${tPhotos
+                    .map(
+                      (p, pIdx) => `
+                      <div class="album-photo-tile" data-lb-scope="${escapeHtml(scopeKey)}" data-lb-idx="${pIdx}">
+                        <img src="${p.image_url}" alt="${escapeHtml(p.title)}" loading="lazy" />
+                        <div class="album-tile-overlay">
+                          <div class="album-tile-title">${escapeHtml(p.title)}</div>
+                          <div class="album-tile-sub">${escapeHtml(p.description || "")}</div>
+                        </div>
+                      </div>
+                    `
+                    )
+                    .join("")}
+                </div>
+              </div>
+            `;
+          })
+          .join("");
+
+        const yearDate = formatDateVN(photosInYear.find((p) => p.event_date)?.event_date);
+        return `
+          <section class="year-group-block">
+            <div class="year-group-header">
+              <div class="year-group-title-wrap">
+                <span class="year-pill">Năm học ${escapeHtml(year)}</span>
+                ${yearDate ? `<span class="year-count-text">• ${escapeHtml(yearDate)}</span>` : ""}
+              </div>
+            </div>
+            <div class="lesson-groups-wrap">${groupsHtml}</div>
+          </section>
+        `;
+      }
+
+      // 2. Editorial Alternating Zig-Zag Layout (with optional captionless horizontal row at bottom!)
+      if (isCategoryView) {
+        const regularPhotos = photosInYear.filter((p) => p.teacher_group !== "__bottom_row__");
+        const bottomRowPhotos = photosInYear.filter((p) => p.teacher_group === "__bottom_row__");
+        const orderedForLb = [...regularPhotos, ...bottomRowPhotos];
+        const scopeKey = `zz_${year}`;
+        lbRegistry.set(scopeKey, orderedForLb);
+        const yearDate = formatDateVN(photosInYear.find((p) => p.event_date)?.event_date);
+
+        const rowsHtml = regularPhotos
+          .map(
+            (p, idx) => `
+            <article class="zigzag-row ${idx % 2 === 1 ? "reverse" : ""}">
+              <div class="zigzag-media" data-lb-scope="${escapeHtml(scopeKey)}" data-lb-idx="${idx}">
+                <img src="${p.image_url}" alt="${escapeHtml(p.title)}" loading="lazy" />
+              </div>
+              <div class="zigzag-content">
+                <h3 class="zigzag-title">${escapeHtml(p.title)}</h3>
+                <p class="zigzag-desc">${escapeHtml(p.description || "Khoảnh khắc ý nghĩa được lưu giữ trong hoạt động của tập thể tổ.")}</p>
+              </div>
+            </article>
+          `
+          )
+          .join("");
+
+        const bottomPairHtml = bottomRowPhotos.length
+          ? `
+            <div class="bottom-photo-pair-row" style="grid-template-columns:repeat(${Math.min(bottomRowPhotos.length, 3)}, 1fr);">
+              ${bottomRowPhotos
+                .map(
+                  (p, bIdx) => `
+                  <div class="bottom-pair-tile" data-lb-scope="${escapeHtml(scopeKey)}" data-lb-idx="${regularPhotos.length + bIdx}">
+                    <img src="${p.image_url}" alt="${escapeHtml(p.title)}" loading="lazy" />
+                  </div>
+                `
+                )
+                .join("")}
+            </div>
+          `
+          : "";
+
+        return `
+          <section class="year-group-block">
+            <div class="year-group-header">
+              <div class="year-group-title-wrap">
+                <span class="year-pill">Năm học ${escapeHtml(year)}</span>
+                ${yearDate ? `<span class="year-count-text">• ${escapeHtml(yearDate)}</span>` : ""}
+              </div>
+            </div>
+            <div class="zigzag-list">${rowsHtml}</div>
+            ${bottomPairHtml}
+          </section>
+        `;
+      }
+
+      // 3. 'Tất cả' tab: clean year-grouped cards (no cluttered per-card edit icons!)
+      const scopeKey = `all_${year}`;
+      // Deduplicate visually identical demo images in 'Tất cả' so it stays clean
+      const seenUrl = new Set();
+      const uniqueYearPhotos = photosInYear.filter((p) => {
+        if (seenUrl.has(p.image_url)) return false;
+        seenUrl.add(p.image_url);
+        return true;
+      });
+      lbRegistry.set(scopeKey, uniqueYearPhotos);
+
+      const cardsHtml = uniqueYearPhotos
+        .map(
+          (p, idx) => `
+          <article class="photo-card">
+            <div class="photo-thumb-wrap" data-lb-scope="${escapeHtml(scopeKey)}" data-lb-idx="${idx}">
+              <img src="${p.image_url}" alt="${escapeHtml(p.title)}" loading="lazy" />
+              <span class="photo-cat-badge">${escapeHtml(p.category)}</span>
+            </div>
+            <div class="photo-body">
+              <h3 class="photo-title">${escapeHtml(p.title)}</h3>
+              <p class="photo-desc">${escapeHtml(p.description || "Hình ảnh hoạt động tiêu biểu của tổ.")}</p>
+              <div class="photo-foot">
+                <span>${formatDateVN(p.event_date) || year}</span>
+                <span>${escapeHtml((p.teacher_group && p.teacher_group !== "__bottom_row__" ? p.teacher_group : "") || p.uploaded_by_name || "")}</span>
+              </div>
+            </div>
+          </article>
+        `
+        )
+        .join("");
+
+      return `
+        <section class="year-group-block">
+          <div class="year-group-header">
+            <div class="year-group-title-wrap">
+              <span class="year-pill">Năm học ${escapeHtml(year)}</span>
+            </div>
+          </div>
+          <div class="gallery-grid">${cardsHtml}</div>
+        </section>
+      `;
+    })
+    .join("");
+
+  container.querySelectorAll("[data-lb-scope]").forEach((el) => {
+    el.addEventListener("click", () => {
+      const list = lbRegistry.get(el.dataset.lbScope) || [];
+      openLightbox(list, Number(el.dataset.lbIdx));
+    });
+  });
+}
+
+/* -------------------- Unified Activity Editor Modal (Item 6!) -------------------- */
+function openActivityEditor(presetCat = null) {
+  state.edDeleteIds = new Set();
+  const isAdmin = isAdminUser();
+  $("#edTabManageBtn").classList.toggle("hidden", !isAdmin);
+
+  // Switch to Tab A by default
+  $$("#activityEditorTabs .pill-btn").forEach((b) =>
+    b.classList.toggle("active", b.dataset.edTab === "content")
+  );
+  $("#edPaneContent").classList.remove("hidden");
+  $("#edPaneManage").classList.add("hidden");
+  $("#edSaveAllBtn").classList.remove("hidden");
+
+  // Populate activity select
+  const actSel = $("#edActivitySelect");
+  actSel.innerHTML = state.activities
+    .map((a) => `<option value="${escapeHtml(a.name)}">${escapeHtml(a.name)}</option>`)
+    .join("");
+  if (presetCat && presetCat !== "all" && state.activities.some((a) => a.name === presetCat)) {
+    actSel.value = presetCat;
+  } else if (state.photoCatFilter !== "all" && state.activities.some((a) => a.name === state.photoCatFilter)) {
+    actSel.value = state.photoCatFilter;
+  }
+
+  populateSchoolYearSelect($("#edYearSelect"), state.realtime.current_school_year);
+  $("#edNewDate").value = new Date().toISOString().slice(0, 10);
+  $("#edNewTitle").value = "";
+  $("#edNewDesc").value = "";
+  const newTeacherSel = $("#edNewTeacher");
+  newTeacherSel.innerHTML = buildTeacherOptionsHtml("");
+  newTeacherSel.value = "";
+  renderAvatarIntoEl($("#edNewTeacherAvatar"), "");
+  $("#edNewFiles").value = "";
+
+  renderEditorPhotosList();
+  renderEditorActivitiesManage();
+  openModal("activityEditorModal");
+}
+
+function renderEditorPhotosList() {
+  const cat = $("#edActivitySelect").value;
+  const yr = $("#edYearSelect").value;
+  const act = state.activities.find((a) => a.name === cat);
+  const isLesson = act && act.layout_type === "lesson_group";
+  $("#edNewTeacherWrap").classList.toggle("hidden", !isLesson);
+
+  const items = state.photos.filter(
+    (p) => p.category === cat && (p.school_year || state.realtime.current_school_year) === yr
+  );
+
+  const list = $("#edPhotosList");
+  if (!items.length) {
+    list.innerHTML = `<div style="padding:18px; text-align:center; color:var(--text-muted); font-size:0.88rem; background:#f8fafc; border-radius:10px;">Chưa có hình ảnh nào trong hoạt động <strong>${escapeHtml(cat)}</strong> – Năm học <strong>${escapeHtml(yr)}</strong>.</div>`;
+    return;
+  }
+
+  list.innerHTML = items
+    .map((p) => {
+      const marked = state.edDeleteIds.has(p.id);
+      const matchedM = isLesson ? findMemberByTeacherGroup(p.teacher_group) : null;
+      const tAvatarHtml =
+        matchedM && matchedM.avatar_url
+          ? `<img src="${matchedM.avatar_url}" alt="${escapeHtml(matchedM.full_name)}" />`
+          : escapeHtml(getInitials(p.teacher_group || "GV"));
+
+      return `
+        <div class="editor-photo-row ${marked ? "marked-delete" : ""}" data-ed-photo-id="${p.id}">
+          <img class="editor-photo-thumb" src="${p.image_url}" alt="" />
+          <div class="form-grid" style="gap:8px;">
+            <div class="form-row-2" style="gap:8px;">
+              <div class="field">
+                <label style="font-size:0.75rem; margin-bottom:3px;">Tiêu đề</label>
+                <input class="ed-p-title" value="${escapeHtml(p.title)}" />
+              </div>
+              <div class="field">
+                <label style="font-size:0.75rem; margin-bottom:3px;">Ngày</label>
+                <input class="ed-p-date" type="date" value="${escapeHtml(p.event_date || "")}" />
+              </div>
+            </div>
+            ${
+              isLesson
+                ? `<div class="field">
+                     <label style="font-size:0.75rem; margin-bottom:3px;">Giáo viên thao giảng</label>
+                     <div class="teacher-picker-row">
+                       <div class="teacher-picker-avatar ed-p-teacher-avatar">${tAvatarHtml}</div>
+                       <select class="ed-p-teacher">${buildTeacherOptionsHtml(p.teacher_group || "")}</select>
+                     </div>
+                   </div>`
+                : ""
+            }
+            <div class="field">
+              <label style="font-size:0.75rem; margin-bottom:3px;">Nội dung mô tả (hiển thị cạnh ảnh)</label>
+              <textarea class="ed-p-desc" rows="2">${escapeHtml(p.description || "")}</textarea>
+            </div>
+          </div>
+          <button type="button" class="tbl-icon-btn danger" data-ed-toggle-del="${p.id}" title="${marked ? "Hoàn tác xóa" : "Xóa ảnh này"}">
+            ${marked ? "↩" : ICON_X}
+          </button>
+        </div>
+      `;
+    })
+    .join("");
+
+  list.querySelectorAll(".ed-p-teacher").forEach((sel) => {
+    sel.addEventListener("change", () => {
+      const avEl = sel.closest(".teacher-picker-row")?.querySelector(".ed-p-teacher-avatar");
+      renderAvatarIntoEl(avEl, sel.value);
+    });
+  });
+
+  list.querySelectorAll("[data-ed-toggle-del]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const id = Number(btn.dataset.edToggleDel);
+      if (state.edDeleteIds.has(id)) state.edDeleteIds.delete(id);
+      else state.edDeleteIds.add(id);
+      renderEditorPhotosList();
+    });
+  });
+}
+
+function renderEditorActivitiesManage() {
+  if (!isAdminUser()) return;
+  const wrap = $("#edActivitiesManageList");
+  wrap.innerHTML = state.activities
+    .map(
+      (a) => `
+      <div class="activity-manage-row" data-act-row="${a.id}">
+        <div style="flex:1; display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+          <input class="act-edit-name" value="${escapeHtml(a.name)}" placeholder="Tên hoạt động" style="padding:7px 10px; border:1px solid #cbd5e1; border-radius:8px; font-size:0.86rem; font-weight:600;" />
+          <select class="act-edit-layout" style="padding:7px 10px; border:1px solid #cbd5e1; border-radius:8px; font-size:0.84rem;">
+            <option value="zigzag" ${a.layout_type === "zigzag" ? "selected" : ""}>Ảnh xen kẽ Trái – Phải</option>
+            <option value="lesson_group" ${a.layout_type === "lesson_group" ? "selected" : ""}>Chia theo giáo viên</option>
+          </select>
+        </div>
+        <div class="tbl-actions">
+          <button type="button" class="tbl-icon-btn" data-save-act="${a.id}" title="Lưu tên hoạt động">✓</button>
+          <button type="button" class="tbl-icon-btn danger" data-del-act="${a.id}" title="Xóa hoạt động">${ICON_X}</button>
+        </div>
+      </div>
+    `
+    )
+    .join("");
+
+  wrap.querySelectorAll("[data-save-act]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const id = Number(btn.dataset.saveAct);
+      const row = btn.closest("[data-act-row]");
+      const name = row.querySelector(".act-edit-name").value.trim();
+      const layout_type = row.querySelector(".act-edit-layout").value;
+      try {
+        await apiFetch(`/api/activities/${id}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name, layout_type }),
+        });
+        showToast("Đã cập nhật tên hoạt động!", "success");
+        await loadPublicData();
+        openActivityEditor(name);
+      } catch (err) {
+        showToast(err.message, "error");
+      }
+    });
+  });
+
+  wrap.querySelectorAll("[data-del-act]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      if (!confirm("Xóa danh mục hoạt động này khỏi thanh bộ lọc?")) return;
+      try {
+        await apiFetch(`/api/activities/${btn.dataset.delAct}`, { method: "DELETE" });
+        showToast("Đã xóa danh mục hoạt động.", "success");
+        state.photoCatFilter = "all";
+        await loadPublicData();
+        renderEditorActivitiesManage();
+      } catch (err) {
+        showToast(err.message, "error");
+      }
+    });
+  });
+}
+
+/* -------------------- Render: Auth & Unified Per-Tab Editing UX (Point 4) -------------------- */
+function renderAuthUI() {
+  const u = state.user;
+  const isAdmin = isAdminUser();
+  const isTeacher = isTeacherUser();
+  const homeEditActive = isHomeEditMode();
+
+  if (!u) {
+    $("#openLoginBtn").classList.remove("hidden");
+    $("#avatarMenuWrap").classList.add("hidden");
+    $("#editModeToggleBtn").classList.add("hidden");
+
+    $("#navDocsLink").classList.add("hidden");
+    $("#navAdminLink").classList.add("hidden");
+
+    $("#openHomeEditorBtn").classList.add("hidden");
+    $("#openHomeAboutEditorBtn").classList.add("hidden");
+    $("#homeOpenActivityEditorBtn").classList.add("hidden");
+    $("#openAboutIntroEditorBtn").classList.add("hidden");
+    $("#openActivityEditorBtn").classList.add("hidden");
+    $("#openUploadDocBtn").classList.add("hidden");
+    $("#openFolderManagerBtn").classList.add("hidden");
+
+    if (state.currentRoute === "tai-lieu" || state.currentRoute === "quan-tri") {
+      navigateTo("trang-chu");
+    }
+    return;
+  }
+
+  $("#openLoginBtn").classList.add("hidden");
+  $("#avatarMenuWrap").classList.remove("hidden");
+
+  const avInner = $("#avatarTriggerInner");
+  if (u.avatar_url) {
+    avInner.innerHTML = `<img src="${u.avatar_url}" alt="${escapeHtml(u.full_name)}" />`;
+  } else {
+    avInner.textContent = getInitials(u.full_name);
+  }
+
+  $("#ddUserName").textContent = u.full_name;
+  $("#ddUserHandle").textContent = `@${u.username}`;
+  const pill = $("#ddRolePill");
+  pill.textContent = roleLabel(u.role);
+  pill.className = `account-dd-role-pill role-${u.role}`;
+  $("#ddAdminBtn").classList.toggle("hidden", !isAdmin);
+  $("#ddProfileBtn").classList.toggle("hidden", u.role === "guest");
+
+  // Point 4: Header Pencil↔Eye toggle ONLY shown on Tab Trang chủ for Admin!
+  const editBtn = $("#editModeToggleBtn");
+  const showHeaderToggle = isAdmin && state.currentRoute === "trang-chu";
+  editBtn.classList.toggle("hidden", !showHeaderToggle);
+  editBtn.classList.toggle("active", state.editMode);
+  if (state.editMode) {
+    $("#editModeIcon").innerHTML = ICON_EYE;
+    $("#editModeLabel").textContent = "Xem hiển thị";
+    editBtn.title = "Quay lại giao diện hiển thị";
+  } else {
+    $("#editModeIcon").innerHTML = ICON_PENCIL;
+    $("#editModeLabel").textContent = "";
+    editBtn.title = "Bật chế độ chỉnh sửa Trang chủ";
+  }
+
+  // Navigation
+  $("#navDocsLink").classList.remove("hidden");
+  $("#navAdminLink").classList.toggle("hidden", !isAdmin);
+
+  // Tab 1 (Trang chủ): icon-only pencil buttons visible when Admin toggled Edit Mode
+  $("#openHomeEditorBtn").classList.toggle("hidden", !homeEditActive);
+  $("#openHomeAboutEditorBtn").classList.toggle("hidden", !homeEditActive);
+  $("#homeOpenActivityEditorBtn").classList.toggle("hidden", !homeEditActive);
+
+  // Tab 2 (Giới thiệu tổ): Admin can edit intro paragraph directly via icon-only pencil button
+  $("#openAboutIntroEditorBtn").classList.toggle("hidden", !isAdmin);
+
+  // Tab 3 (Ảnh hoạt động): single icon-only pencil button visible directly for Admin & GV
+  $("#openActivityEditorBtn").classList.toggle("hidden", !(isAdmin || isTeacher));
+
+  // Tab 4 (Kho học liệu): ALWAYS edit-ready by default for Admin & GV + Folder Tree editor for Admin!
+  $("#openUploadDocBtn").classList.toggle("hidden", !(isAdmin || isTeacher));
+  $("#openFolderManagerBtn").classList.toggle("hidden", !isAdmin);
+
+  if (state.currentRoute === "quan-tri" && !isAdmin) {
+    navigateTo("trang-chu");
+  }
+}
+
+function openHomeEditorModal() {
+  const s = state.settings;
+  $("#heDeptName").value = s.department_name || "Tổ Toán – Tin";
+  $("#heSchoolName").value = s.school_name || "Trường THPT Tôn Thất Tùng – Thành phố Đà Nẵng";
+  $("#heHeroDesc").value = s.hero_desc || $("#heroDescText").textContent.trim();
+  $("#heIntro").value = s.intro || "";
+  $("#heAboutQuote").value = s.about_quote || $("#homeAboutQuote").textContent.replace(/^[“"]|[”"]$/g, "").trim();
+  $("#heSlogan").value = s.slogan || "";
+  $("#heAddress").value = s.address || "";
+  $("#hePhone").value = s.phone || "";
+  $("#heEmail").value = s.email || "";
+
+  // Populate photo choices from gallery
+  const sel = $("#heAboutPhoto");
+  const seen = new Set();
+  const uniquePhotos = state.photos.filter((p) => {
+    if (seen.has(p.image_url)) return false;
+    seen.add(p.image_url);
+    return true;
+  });
+  sel.innerHTML =
+    `<option value="">Mặc định (Ảnh 20/11 đầu tiên)</option>` +
+    uniquePhotos
+      .map((p) => `<option value="${escapeHtml(p.image_url)}">[${escapeHtml(p.category)}] ${escapeHtml(p.title)}</option>`)
+      .join("");
+  sel.value = s.about_photo_url || "";
+
+  openModal("homeEditorModal");
+}
+
+/* -------------------- Profile & Password Modals (Item 8!) -------------------- */
+function openProfileModal() {
+  const u = state.user;
+  if (!u) return;
+  $("#profileForm").reset();
+  $("#profileError").classList.add("hidden");
+  state.croppedBlobs.profile = null;
+  $("#profileUsername").value = u.username || "";
+  $("#profileFullName").value = u.full_name || "";
+  $("#profileEmail").value = u.email || "";
+
+  const isLinkedMember = !!u.member_id;
+  $("#profileAvatarBox").classList.toggle("hidden", !isLinkedMember);
+  $("#profileTeacherFields").classList.toggle("hidden", !isLinkedMember);
+  $("#profileBioField").classList.toggle("hidden", !isLinkedMember);
+
+  if (isLinkedMember) {
+    $("#profileSubject").value = u.subject || "";
+    $("#profileQualification").value = u.qualification || "";
+    $("#profileBio").value = u.bio || "";
+    const prev = $("#profileAvatarPreview");
+    if (u.avatar_url) {
+      prev.innerHTML = `<img src="${u.avatar_url}" alt="" />`;
+    } else {
+      prev.textContent = getInitials(u.full_name);
+    }
+  }
+
+  $("#accountDropdown").classList.remove("open");
+  openModal("profileModal");
+}
+
+/* -------------------- Render: Kho học liệu with Left Folder Tree (Item 1, 2, 7!) -------------------- */
+function setDocCategorySeg(cat) {
+  $("#docCategoryInput").value = cat;
+  $$("#docCategorySegs .seg-opt").forEach((b) => {
+    b.classList.toggle("active", b.dataset.docCatOpt === cat);
+  });
+}
+
+function getDocFolderNames() {
+  if (state.docFolders && state.docFolders.length) {
+    return state.docFolders.map((f) => f.name);
+  }
+  return DOC_CATEGORIES;
+}
+
+function renderDocCategorySegs(activeCat) {
+  const wrap = $("#docCategorySegs");
+  const cats = getDocFolderNames();
+  wrap.innerHTML = cats
+    .map(
+      (cat) =>
+        `<button type="button" class="seg-opt ${cat === activeCat ? "active" : ""}" data-doc-cat-opt="${escapeHtml(cat)}">${escapeHtml(cat)}</button>`
+    )
+    .join("");
+  wrap.querySelectorAll(".seg-opt").forEach((btn) => {
+    btn.addEventListener("click", () => setDocCategorySeg(btn.dataset.docCatOpt));
+  });
+  $("#docCategoryInput").value = cats.includes(activeCat) ? activeCat : (cats[0] || "Biên bản họp tổ");
+}
+
+function openFolderManagerModal() {
+  renderFolderManagerList();
+  $("#newFolderNameInput").value = "";
+  openModal("folderManagerModal");
+}
+
+function renderFolderManagerList() {
+  const wrap = $("#folderManagerList");
+  if (!state.docFolders.length) {
+    wrap.innerHTML = `<div style="color:var(--text-muted); font-size:0.86rem;">Chưa có thư mục nào.</div>`;
+    return;
+  }
+  wrap.innerHTML = state.docFolders
+    .map(
+      (f) => `
+      <div class="activity-manage-row" data-folder-row="${f.id}">
+        <input class="folder-edit-name" value="${escapeHtml(f.name)}" style="flex:1; padding:7px 10px; border:1px solid #cbd5e1; border-radius:8px; font-size:0.88rem; font-weight:600;" />
+        <div class="tbl-actions">
+          <button type="button" class="tbl-icon-btn" data-save-folder="${f.id}" title="Lưu tên thư mục">✓</button>
+          <button type="button" class="tbl-icon-btn danger" data-del-folder="${f.id}" title="Xóa thư mục">${ICON_X}</button>
+        </div>
+      </div>
+    `
+    )
+    .join("");
+
+  wrap.querySelectorAll("[data-save-folder]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const id = Number(btn.dataset.saveFolder);
+      const row = btn.closest("[data-folder-row]");
+      const name = row.querySelector(".folder-edit-name").value.trim();
+      try {
+        await apiFetch(`/api/doc-folders/${id}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name }),
+        });
+        showToast("Đã đổi tên thư mục!", "success");
+        await loadPublicData();
+        await loadDocuments();
+        renderFolderManagerList();
+      } catch (err) {
+        showToast(err.message, "error");
+      }
+    });
+  });
+
+  wrap.querySelectorAll("[data-del-folder]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      if (!confirm("Xóa thư mục này khỏi cây thư mục?")) return;
+      try {
+        await apiFetch(`/api/doc-folders/${btn.dataset.delFolder}`, { method: "DELETE" });
+        showToast("Đã xóa thư mục.", "success");
+        state.docTreeCat = "all";
+        await loadPublicData();
+        await loadDocuments();
+        renderFolderManagerList();
+      } catch (err) {
+        showToast(err.message, "error");
+      }
+    });
+  });
+}
+
+function openDocModal(docId = null) {
+  $("#uploadDocForm").reset();
+  $("#uploadDocError").classList.add("hidden");
+  const fileBar = $("#docCurrentFileBar");
+  fileBar.classList.add("hidden");
+  fileBar.innerHTML = "";
+
+  const defaultCat = getDocFolderNames()[0] || "Biên bản họp tổ";
+  if (docId) {
+    const d = state.documents.find((x) => x.id === docId);
+    if (!d) return;
+    $("#docModalTitle").textContent = "Chỉnh sửa nội dung Tài liệu";
+    $("#docSubmitBtn").textContent = "Lưu cập nhật";
+    $("#docIdInput").value = d.id;
+    renderDocCategorySegs(d.category || defaultCat);
+    $("#docTitleInput").value = d.title || "";
+    populateSchoolYearSelect($("#docYearInput"), d.school_year || state.realtime.current_school_year);
+    $("#docSemesterInput").value = d.semester || state.realtime.current_semester;
+    $("#docDateInput").value = d.doc_date || "";
+    $("#docSummaryInput").value = d.summary || "";
+    $("#docContentInput").value = d.content || "";
+    if (d.file_name) {
+      fileBar.classList.remove("hidden");
+      fileBar.innerHTML = `
+        <span>Tệp hiện tại: <strong>${escapeHtml(d.file_name)}</strong></span>
+        <a class="btn-modal-cancel" style="padding:5px 12px; font-size:0.8rem; text-decoration:none;" href="/doc-viewer/${d.id}" target="_blank" rel="noopener">Xem tài liệu</a>
+      `;
+    }
+  } else {
+    $("#docModalTitle").textContent = "Đăng tải Tài liệu / Biên bản / Chuyên đề";
+    $("#docSubmitBtn").textContent = "Lưu vào Kho học liệu";
+    $("#docIdInput").value = "";
+    renderDocCategorySegs(state.docTreeCat !== "all" ? state.docTreeCat : defaultCat);
+    populateSchoolYearSelect(
+      $("#docYearInput"),
+      state.docTreeYear !== "all" ? state.docTreeYear : state.realtime.current_school_year
+    );
+    $("#docSemesterInput").value = state.realtime.current_semester || "Học kỳ I";
+    $("#docDateInput").value = new Date().toISOString().slice(0, 10);
+  }
+
+  openModal("uploadDocModal");
+}
+
+function renderDocFolderTree() {
+  const treeEl = $("#docFolderTree");
+  const docs = state.documents;
+
+  const years = Array.from(
+    new Set([
+      ...(state.realtime.available_school_years || []),
+      ...docs.map((d) => d.school_year || state.realtime.current_school_year),
+    ])
+  ).sort((a, b) => b.localeCompare(a));
+
+  if (state.expandedYears.size === 0 && years.length) {
+    state.expandedYears.add(years[0]);
+  }
+
+  let html = `
+    <button type="button" class="tree-node-btn ${state.docTreeYear === "all" && state.docTreeCat === "all" ? "active" : ""}" data-tree-year="all" data-tree-cat="all">
+      ${ICON_FOLDER}
+      <span>Tất cả tài liệu</span>
+      <span class="tree-count-badge">${docs.length}</span>
+    </button>
+  `;
+
+  const folderNames = getDocFolderNames();
+  years.forEach((yr) => {
+    const docsInYr = docs.filter((d) => (d.school_year || state.realtime.current_school_year) === yr);
+    const expanded = state.expandedYears.has(yr);
+    const yrActive = state.docTreeYear === yr && state.docTreeCat === "all";
+
+    const catNodes = folderNames.map((cat) => {
+      const cnt = docsInYr.filter((d) => d.category === cat).length;
+      const isAct = state.docTreeYear === yr && state.docTreeCat === cat;
+      return `
+        <button type="button" class="tree-node-btn ${isAct ? "active" : ""}" data-tree-year="${escapeHtml(yr)}" data-tree-cat="${escapeHtml(cat)}">
+          ${ICON_FOLDER}
+          <span style="white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(cat)}</span>
+          <span class="tree-count-badge">${cnt}</span>
+        </button>
+      `;
+    }).join("");
+
+    html += `
+      <div>
+        <button type="button" class="tree-node-btn ${yrActive ? "active" : ""}" data-tree-toggle="${escapeHtml(yr)}" data-tree-year="${escapeHtml(yr)}" data-tree-cat="all">
+          <span class="tree-caret ${expanded ? "expanded" : ""}">${ICON_CHEVRON}</span>
+          ${ICON_FOLDER}
+          <span>Năm học ${escapeHtml(yr)}</span>
+          <span class="tree-count-badge">${docsInYr.length}</span>
+        </button>
+        <div class="tree-children ${expanded ? "" : "collapsed"}">${catNodes}</div>
+      </div>
+    `;
+  });
+
+  treeEl.innerHTML = html;
+
+  treeEl.querySelectorAll("[data-tree-year]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const yr = btn.dataset.treeYear;
+      const cat = btn.dataset.treeCat;
+      if (btn.dataset.treeToggle && state.docTreeYear === yr && state.docTreeCat === "all") {
+        if (state.expandedYears.has(yr)) state.expandedYears.delete(yr);
+        else state.expandedYears.add(yr);
+      } else if (yr !== "all") {
+        state.expandedYears.add(yr);
+      }
+      state.docTreeYear = yr;
+      state.docTreeCat = cat;
+      renderDocuments();
+    });
+  });
+}
+
+function renderDocuments() {
+  if (!state.user) return;
+  renderDocFolderTree();
+
+  // Breadcrumb
+  const bcParts = ["Kho học liệu"];
+  if (state.docTreeYear !== "all") bcParts.push(`Năm học ${state.docTreeYear}`);
+  if (state.docTreeCat !== "all") bcParts.push(state.docTreeCat);
+  $("#docBreadcrumb").innerHTML = bcParts
+    .map((p, i) => (i === 0 ? escapeHtml(p) : `<span class="sep">/</span> ${escapeHtml(p)}`))
+    .join(" ");
+
+  const q = state.docSearch.trim().toLowerCase();
+  const filtered = state.documents.filter((d) => {
+    if (state.docTreeYear !== "all" && (d.school_year || state.realtime.current_school_year) !== state.docTreeYear) return false;
+    if (state.docTreeCat !== "all" && d.category !== state.docTreeCat) return false;
+    if (q) {
+      const hay = `${d.title} ${d.summary} ${d.uploaded_by_name} ${d.category} ${d.school_year}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  const listEl = $("#docList");
+  if (!filtered.length) {
+    listEl.innerHTML = `
+      <div class="empty-state-box">
+        <h4 style="margin:0 0 6px;">Thư mục này chưa có tài liệu</h4>
+        <p style="margin:0; color:var(--text-secondary); font-size:0.9rem;">Chọn thư mục khác bên cây thư mục hoặc đăng tài liệu mới.</p>
+      </div>
+    `;
+    return;
+  }
+
+  // Kho học liệu is ALWAYS in edit-ready mode by default for Admin (all docs) & GV (own docs)!
+  listEl.innerHTML = filtered
+    .map((d) => {
+      const canModify =
+        isAdminUser() || (isTeacherUser() && d.uploaded_by === state.user.id);
+      return `
+        <article class="doc-item">
+          <div class="doc-main">
+            <div class="doc-badges">
+              <span class="badge badge-cat">${escapeHtml(d.category)}</span>
+              <span class="badge badge-code">Năm học ${escapeHtml(d.school_year || state.realtime.current_school_year)}</span>
+            </div>
+            <h4 class="doc-title" data-open-doc="${d.id}">${escapeHtml(d.title)}</h4>
+            <p class="doc-summary">${escapeHtml(d.summary || "Nhấn Xem tài liệu để đọc chi tiết và tải tệp.")}</p>
+            <div class="doc-meta-line">
+              <span>Ngày: <strong>${formatDateVN(d.doc_date)}</strong></span>
+              <span>Học kỳ: <strong>${escapeHtml(d.semester)}</strong></span>
+              <span>Người đăng: <strong>${escapeHtml(d.uploaded_by_name)}</strong></span>
+              ${d.file_name ? `<span>Đính kèm: <strong>${escapeHtml(d.file_name)}</strong></span>` : ""}
+            </div>
+          </div>
+          <div class="doc-actions">
+            <a class="btn btn-primary btn-sm" href="/doc-viewer/${d.id}" target="_blank" rel="noopener">Xem tài liệu</a>
+            ${
+              canModify
+                ? `<button type="button" class="tbl-icon-btn" data-edit-doc="${d.id}" title="Chỉnh sửa tài liệu" aria-label="Chỉnh sửa">${ICON_PENCIL}</button>
+                   <button type="button" class="tbl-icon-btn danger" data-del-doc="${d.id}" title="Xóa tài liệu" aria-label="Xóa">${ICON_X}</button>`
+                : ""
+            }
+          </div>
+        </article>
+      `;
+    })
+    .join("");
+
+  listEl.querySelectorAll("[data-open-doc]").forEach((el) => {
+    el.addEventListener("click", () => openDocDetail(Number(el.dataset.openDoc)));
+  });
+
+  listEl.querySelectorAll("[data-edit-doc]").forEach((btn) => {
+    btn.addEventListener("click", () => openDocModal(Number(btn.dataset.editDoc)));
+  });
+
+  listEl.querySelectorAll("[data-del-doc]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      if (!confirm("Bạn có chắc muốn xóa tài liệu này?")) return;
+      try {
+        await apiFetch(`/api/documents/${btn.dataset.delDoc}`, { method: "DELETE" });
+        showToast("Đã xóa tài liệu.", "success");
+        await loadDocuments();
+      } catch (e) {
+        showToast(e.message, "error");
+      }
+    });
+  });
+}
+
+function openDocDetail(docId) {
+  const d = state.documents.find((x) => x.id === docId);
+  if (!d) return;
+
+  $("#detailDocBadges").innerHTML = `
+    <span class="badge badge-cat">${escapeHtml(d.category)}</span>
+    <span class="badge badge-code">Năm học ${escapeHtml(d.school_year || state.realtime.current_school_year)}</span>
+  `;
+  $("#detailDocTitle").textContent = d.title;
+  $("#detailDocMeta").innerHTML = `
+    <span>Ngày ban hành: <strong>${formatDateVN(d.doc_date)}</strong></span>
+    <span>Năm học: <strong>${escapeHtml(d.school_year || state.realtime.current_school_year)} (${escapeHtml(d.semester)})</strong></span>
+    <span>Người đăng: <strong>${escapeHtml(d.uploaded_by_name)}</strong></span>
+    ${d.file_name ? `<span>Tệp đính kèm: <strong>${escapeHtml(d.file_name)}</strong></span>` : ""}
+  `;
+
+  $("#detailViewNewTabBtn").href = `/doc-viewer/${d.id}`;
+  $("#detailDocContent").textContent =
+    d.content || d.summary || "(Tài liệu này có tệp đính kèm — nhấn 'Xem tài liệu (tab mới)' ở dưới để xem trực tiếp và tải về.)";
+
+  openModal("docDetailModal");
+}
+
+/* -------------------- Render: Admin Tables -------------------- */
+function openEditUserModal(userId) {
+  const u = state.adminUsers.find((x) => x.id === userId);
+  if (!u) return;
+  $("#editUserForm").reset();
+  $("#editUserError").classList.add("hidden");
+  $("#editUserId").value = u.id;
+  $("#editUserUsername").value = u.username || "";
+  $("#editUserFullName").value = u.full_name || "";
+  $("#editUserTitle").value = u.title || "";
+  $("#editUserPassword").value = "";
+  openModal("editUserModal");
+}
+
+function renderAdminPanel() {
+  if (!state.user || state.user.role !== "admin") return;
+
+  $("#adminMembersTbody").innerHTML = state.members
+    .map((m) => {
+      const av = m.avatar_url
+        ? `<img class="table-avatar-mini" src="${m.avatar_url}" alt="" />`
+        : `<span class="table-avatar-mini" style="background:${escapeHtml(m.avatar_color || "#0b2c54")}">${escapeHtml(getInitials(m.full_name))}</span>`;
+      return `
+        <tr>
+          <td>${av}<strong>${escapeHtml(m.full_name)}</strong></td>
+          <td>${escapeHtml(m.position)}</td>
+          <td>${escapeHtml(m.subject)}</td>
+          <td>${escapeHtml(m.qualification || "-")}</td>
+          <td>
+            <div class="tbl-actions">
+              <button type="button" class="tbl-icon-btn" data-admin-edit-member="${m.id}" title="Chỉnh sửa thông tin & ảnh" aria-label="Chỉnh sửa">${ICON_PENCIL}</button>
+              <button type="button" class="tbl-icon-btn danger" data-del-member="${m.id}" title="Xóa giáo viên" aria-label="Xóa">${ICON_X}</button>
+            </div>
+          </td>
+        </tr>
+      `;
+    })
+    .join("");
+
+  $$("[data-admin-edit-member]").forEach((btn) => {
+    btn.addEventListener("click", () => openMemberModal(Number(btn.dataset.adminEditMember)));
+  });
+
+  $$("[data-del-member]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      if (!confirm("Xóa giáo viên này khỏi danh sách tổ (và tài khoản liên kết)?")) return;
+      try {
+        await apiFetch(`/api/members/${btn.dataset.delMember}`, { method: "DELETE" });
+        showToast("Đã xóa giáo viên khỏi tổ.", "success");
+        await loadPublicData();
+        await loadAdminData();
+      } catch (e) {
+        showToast(e.message, "error");
+      }
+    });
+  });
+
+  $("#adminUsersTbody").innerHTML = state.adminUsers
+    .map(
+      (u) => `
+      <tr>
+        <td><code style="font-weight:700; color:var(--navy-900);">${escapeHtml(u.username)}</code></td>
+        <td><strong>${escapeHtml(u.full_name)}</strong></td>
+        <td><span class="badge ${u.role === "admin" ? "badge-revision" : u.role === "guest" ? "badge-guest" : "badge-cat"}">${roleLabel(u.role)}</span></td>
+        <td>${escapeHtml(u.title || "-")}</td>
+        <td>
+          <div class="tbl-actions">
+            <button type="button" class="tbl-icon-btn" data-edit-user="${u.id}" title="Đổi tên đăng nhập / thông tin" aria-label="Chỉnh sửa">${ICON_PENCIL}</button>
+            ${
+              u.id === state.user.id
+                ? ""
+                : `<button type="button" class="tbl-icon-btn danger" data-del-user="${u.id}" title="Xóa tài khoản" aria-label="Xóa">${ICON_X}</button>`
+            }
+          </div>
+        </td>
+      </tr>
+    `
+    )
+    .join("");
+
+  $$("[data-edit-user]").forEach((btn) => {
+    btn.addEventListener("click", () => openEditUserModal(Number(btn.dataset.editUser)));
+  });
+
+  $$("[data-del-user]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      if (!confirm("Xóa tài khoản người dùng này?")) return;
+      try {
+        await apiFetch(`/api/admin/users/${btn.dataset.delUser}`, { method: "DELETE" });
+        showToast("Đã xóa tài khoản.", "success");
+        await loadAdminData();
+      } catch (e) {
+        showToast(e.message, "error");
+      }
+    });
+  });
+
+  $("#adminLogsTbody").innerHTML = state.adminLogs
+    .map(
+      (l) => `
+      <tr>
+        <td style="white-space:nowrap;">${escapeHtml(l.created_at)}</td>
+        <td><strong>${escapeHtml(l.user_name)}</strong></td>
+        <td>${roleLabel(l.user_role)}</td>
+        <td>${escapeHtml(l.action)}</td>
+        <td>${escapeHtml(l.detail)}</td>
+      </tr>
+    `
+    )
+    .join("");
+}
+
+/* -------------------- Lightbox -------------------- */
+function openLightbox(list, idx) {
+  state.lightboxList = list;
+  state.lightboxIdx = idx;
+  updateLightboxView();
+  $("#lightbox").classList.add("open");
+  syncBodyModalLock();
+}
+
+function updateLightboxView() {
+  const item = state.lightboxList[state.lightboxIdx];
+  if (!item) return;
+  $("#lightboxImg").src = item.image_url;
+  $("#lightboxTitle").textContent = `${item.title} (${item.category} • Năm học ${item.school_year || state.realtime.current_school_year})`;
+  $("#lightboxDesc").textContent = `${item.description || ""} ${item.event_date ? "• " + formatDateVN(item.event_date) : ""}`;
+}
+
+function closeLightbox() {
+  $("#lightbox").classList.remove("open");
+  syncBodyModalLock();
+}
+
+/* -------------------- Data Loaders -------------------- */
+async function loadPublicData() {
+  const data = await apiFetch("/api/public/overview");
+  state.cloudMode = !!data.cloud_mode;
+  state.settings = data.settings || {};
+  state.activities = data.activities || [];
+  state.docFolders = data.doc_folders || [];
+  state.members = data.members || [];
+  state.photos = data.photos || [];
+  if (data.realtime) state.realtime = data.realtime;
+
+  renderSettings();
+  renderHeroSlider();
+  renderHomeCategoryStrips();
+  renderMembers();
+  renderGallery();
+  renderAdminPanel();
+}
+
+/* -------------------- Interactive Circular Avatar Cropper (Drag + Zoom + Canvas Export) -------------------- */
+function openAvatarCropper(file, targetKind) {
+  const reader = new FileReader();
+  reader.onload = () => {
+    const imgEl = $("#cropSourceImg");
+    imgEl.onload = () => {
+      const vpSize = 280;
+      const circleDia = 224;
+      const nw = imgEl.naturalWidth || 300;
+      const nh = imgEl.naturalHeight || 300;
+      const baseScale = Math.max(circleDia / nw, circleDia / nh);
+      state.cropper = {
+        target: targetKind,
+        img: imgEl,
+        scale: baseScale,
+        minScale: baseScale,
+        x: 0,
+        y: 0,
+        dragging: false,
+        startX: 0,
+        startY: 0,
+      };
+      $("#cropZoomSlider").value = "1";
+      updateCropperTransform();
+      openModal("avatarCropModal");
+    };
+    imgEl.src = reader.result;
+  };
+  reader.readAsDataURL(file);
+}
+
+function updateCropperTransform() {
+  const c = state.cropper;
+  if (!c.img) return;
+  const circleRadius = 112;
+  const halfW = (c.img.naturalWidth * c.scale) / 2;
+  const halfH = (c.img.naturalHeight * c.scale) / 2;
+  const maxX = Math.max(0, halfW - circleRadius);
+  const maxY = Math.max(0, halfH - circleRadius);
+  c.x = Math.max(-maxX, Math.min(maxX, c.x));
+  c.y = Math.max(-maxY, Math.min(maxY, c.y));
+  c.img.style.transform = `translate(calc(-50% + ${c.x}px), calc(-50% + ${c.y}px)) scale(${c.scale})`;
+}
+
+/* -------------------- Balanced Client-Side Image Compression (Sharp + Lightweight) -------------------- */
+// Sweet-spot presets:
+// - Activity photos: max 1920px Full HD, WebP 84% (JPEG 86% fallback) -> crisp on desktop/lightbox, ~75-85% smaller
+// - Teacher avatars: 400x400px, WebP 88% (JPEG 88% fallback) -> Retina sharp, ~15-35 KB
+function compressImageFile(file, { maxSide = 1920, quality = 0.84 } = {}) {
+  return new Promise((resolve) => {
+    if (!file || !file.type || !file.type.startsWith("image/") || file.type === "image/gif") {
+      resolve(file);
+      return;
+    }
+    const imgUrl = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const nw = img.naturalWidth || 0;
+        const nh = img.naturalHeight || 0;
+        if (!nw || !nh) {
+          URL.revokeObjectURL(imgUrl);
+          resolve(file);
+          return;
+        }
+        const scale = Math.min(1, maxSide / Math.max(nw, nh));
+        const tw = Math.max(1, Math.round(nw * scale));
+        const th = Math.max(1, Math.round(nh * scale));
+
+        const canvas = document.createElement("canvas");
+        canvas.width = tw;
+        canvas.height = th;
+        const ctx = canvas.getContext("2d");
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = "high";
+        ctx.drawImage(img, 0, 0, tw, th);
+
+        const tryEncode = (mime, ext, q, fallback) => {
+          canvas.toBlob(
+            (blob) => {
+              if (!blob) {
+                if (fallback) fallback();
+                else {
+                  URL.revokeObjectURL(imgUrl);
+                  resolve(file);
+                }
+                return;
+              }
+              // Keep original if image didn't need resizing and compressed blob isn't smaller
+              if (scale >= 1 && blob.size >= file.size) {
+                URL.revokeObjectURL(imgUrl);
+                resolve(file);
+                return;
+              }
+              const base = (file.name || "photo").replace(/\.[^.]+$/, "");
+              const outFile = new File([blob], `${base}.${ext}`, { type: blob.type || mime });
+              URL.revokeObjectURL(imgUrl);
+              resolve(outFile);
+            },
+            mime,
+            q
+          );
+        };
+
+        // Prefer WebP (smaller at same sharpness); fall back to JPEG 0.86 if browser doesn't encode WebP
+        tryEncode("image/webp", "webp", quality, () =>
+          tryEncode("image/jpeg", "jpg", Math.min(0.88, quality + 0.02), null)
+        );
+      } catch {
+        URL.revokeObjectURL(imgUrl);
+        resolve(file);
+      }
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(imgUrl);
+      resolve(file);
+    };
+    img.src = imgUrl;
+  });
+}
+
+async function uploadDirectToSupabase(bucket, fileOrBlob, filenameOverride = null) {
+  const fname = filenameOverride || (fileOrBlob && fileOrBlob.name) || "file.bin";
+  const sign = await apiFetch("/api/storage/sign-upload", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ bucket, filename: fname }),
+  });
+  if (!sign || !sign.signedUrl) {
+    throw new Error("Không thể khởi tạo đường dẫn tải lên đám mây.");
+  }
+  const putRes = await fetch(sign.signedUrl, {
+    method: "PUT",
+    headers: {
+      "Content-Type": (fileOrBlob && fileOrBlob.type) || "application/octet-stream",
+      "x-upsert": "true",
+    },
+    body: fileOrBlob,
+  });
+  if (!putRes.ok) {
+    throw new Error(`Tải tệp lên đám mây thất bại (${putRes.status}).`);
+  }
+  return {
+    publicUrl: sign.publicUrl,
+    fileName: fname,
+    fileSize: fileOrBlob.size || 0,
+  };
+}
+
+function applyCroppedAvatar() {
+  const c = state.cropper;
+  if (!c.img || !c.target) return;
+  const outSize = 400;
+  const circleDia = 224;
+  const ratio = outSize / circleDia;
+  const canvas = document.createElement("canvas");
+  canvas.width = outSize;
+  canvas.height = outSize;
+  const ctx = canvas.getContext("2d");
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = "high";
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, outSize, outSize);
+
+  const drawW = c.img.naturalWidth * c.scale * ratio;
+  const drawH = c.img.naturalHeight * c.scale * ratio;
+  const dx = outSize / 2 + c.x * ratio - drawW / 2;
+  const dy = outSize / 2 + c.y * ratio - drawH / 2;
+  ctx.drawImage(c.img, dx, dy, drawW, drawH);
+
+  const finalize = (blob, ext) => {
+    state.croppedBlobs[c.target] = blob;
+    state.croppedBlobs[`${c.target}Ext`] = ext;
+    const prevEl = c.target === "member" ? $("#memberAvatarPreview") : $("#profileAvatarPreview");
+    if (prevEl) prevEl.innerHTML = `<img src="${URL.createObjectURL(blob)}" alt="Avatar" />`;
+    closeModal("avatarCropModal");
+  };
+
+  canvas.toBlob(
+    (webpBlob) => {
+      if (webpBlob && webpBlob.type === "image/webp") {
+        finalize(webpBlob, "webp");
+      } else {
+        canvas.toBlob((jpgBlob) => finalize(jpgBlob, "jpg"), "image/jpeg", 0.88);
+      }
+    },
+    "image/webp",
+    0.88
+  );
+}
+
+async function loadDocuments() {
+  if (!state.user) return;
+  try {
+    const data = await apiFetch("/api/documents");
+    state.documents = data.documents || [];
+    renderDocuments();
+  } catch (e) {
+    if (e.status === 401) {
+      state.user = null;
+      state.token = null;
+      localStorage.removeItem("hls_token");
+      renderAuthUI();
+    }
+  }
+}
+
+async function loadAdminData() {
+  if (!state.user || state.user.role !== "admin") return;
+  try {
+    const data = await apiFetch("/api/admin/users");
+    state.adminUsers = data.users || [];
+    state.adminLogs = data.logs || [];
+    renderAdminPanel();
+  } catch (e) {
+    console.error(e);
+  }
+}
+
+async function checkSession() {
+  try {
+    const res = await apiFetch("/api/auth/me");
+    state.user = res.user || null;
+  } catch {
+    state.user = null;
+  }
+  renderAuthUI();
+  renderMembers();
+  renderGallery();
+  if (state.user) {
+    await loadDocuments();
+    await loadAdminData();
+  }
+}
+
+/* -------------------- Event Bindings -------------------- */
+function bindEvents() {
+  window.addEventListener("wheel", guardModalWheel, { passive: false });
+  window.addEventListener("touchmove", (e) => {
+    if (_isBodyScrollLocked && !e.target.closest(".modal-body")) {
+      e.preventDefault();
+    }
+  }, { passive: false });
+
+  window.addEventListener("scroll", () => {
+    $("#siteHeader").classList.toggle("scrolled", window.scrollY > 10);
+  });
+
+  window.addEventListener("resize", () => {
+    if (state.currentRoute === "trang-chu") recalcAllStripShifts();
+  });
+
+  window.addEventListener("hashchange", () => {
+    const target = window.location.hash.replace(/^#\/?/, "") || "trang-chu";
+    navigateTo(target, false);
+  });
+
+  document.addEventListener("click", (e) => {
+    const routeEl = e.target.closest("[data-route]");
+    if (routeEl) {
+      e.preventDefault();
+      navigateTo(routeEl.dataset.route);
+    }
+    // Close account dropdown when clicking outside
+    if (!e.target.closest("#avatarMenuWrap")) {
+      $("#accountDropdown").classList.remove("open");
+    }
+  });
+
+  $("#mobileMenuBtn").addEventListener("click", () => {
+    $("#navLinks").classList.toggle("mobile-open");
+  });
+
+  // Avatar Dropdown toggle
+  $("#avatarTriggerBtn").addEventListener("click", (e) => {
+    e.stopPropagation();
+    $("#accountDropdown").classList.toggle("open");
+  });
+  $("#ddProfileBtn").addEventListener("click", openProfileModal);
+  $("#ddPasswordBtn").addEventListener("click", () => {
+    $("#passwordForm").reset();
+    $("#passwordError").classList.add("hidden");
+    $("#accountDropdown").classList.remove("open");
+    openModal("passwordModal");
+  });
+  $("#ddAdminBtn").addEventListener("click", () => navigateTo("quan-tri"));
+
+  // Pencil <-> Eye Edit Mode Toggle (Default is always Display Mode)
+  $("#editModeToggleBtn").addEventListener("click", () => {
+    state.editMode = !state.editMode;
+    renderAuthUI();
+    renderHomeCategoryStrips();
+    renderMembers();
+    renderGallery();
+    if (state.user) renderDocuments();
+    showToast(
+      state.editMode
+        ? "Đã bật chế độ chỉnh sửa."
+        : "Đã quay lại giao diện hiển thị."
+    );
+  });
+
+  // Homepage Editor modal triggers & save
+  $("#openHomeEditorBtn").addEventListener("click", openHomeEditorModal);
+  $("#openHomeAboutEditorBtn").addEventListener("click", openHomeEditorModal);
+  $("#homeOpenActivityEditorBtn").addEventListener("click", () => openActivityEditor());
+  $("#homeEditorForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const payload = Object.fromEntries(new FormData(e.target).entries());
+    try {
+      const res = await apiFetch("/api/admin/settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      state.settings = res.settings;
+      renderSettings();
+      closeModal("homeEditorModal");
+      showToast("Đã lưu nội dung Trang chủ!", "success");
+      await loadAdminData();
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  });
+
+  // Slider arrows
+  $("#sliderPrev").addEventListener("click", (e) => {
+    e.stopPropagation();
+    goToSlide(state.slideIdx - 1);
+  });
+  $("#sliderNext").addEventListener("click", (e) => {
+    e.stopPropagation();
+    goToSlide(state.slideIdx + 1);
+  });
+
+  // Document category segmented buttons inside modal
+  $$("#docCategorySegs .seg-opt").forEach((btn) => {
+    btn.addEventListener("click", () => setDocCategorySeg(btn.dataset.docCatOpt));
+  });
+
+  // Modals
+  $("#openLoginBtn").addEventListener("click", () => openModal("loginModal"));
+  $("#adminOpenAddMemberBtn").addEventListener("click", () => openMemberModal(null));
+  $("#openActivityEditorBtn").addEventListener("click", () => openActivityEditor());
+  $("#openUploadDocBtn").addEventListener("click", () => openDocModal(null));
+  $("#openFolderManagerBtn").addEventListener("click", openFolderManagerModal);
+
+  $("#addFolderForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const name = $("#newFolderNameInput").value.trim();
+    if (!name) return;
+    try {
+      await apiFetch("/api/doc-folders", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name }),
+      });
+      $("#newFolderNameInput").value = "";
+      showToast(`Đã thêm thư mục: ${name}`, "success");
+      await loadPublicData();
+      await loadDocuments();
+      renderFolderManagerList();
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  });
+
+  // Circular Avatar Cropper interactions (pointer drag + zoom slider)
+  const cropVp = $("#cropViewport");
+  cropVp.addEventListener("pointerdown", (e) => {
+    if (!state.cropper.img) return;
+    state.cropper.dragging = true;
+    state.cropper.startX = e.clientX - state.cropper.x;
+    state.cropper.startY = e.clientY - state.cropper.y;
+    cropVp.setPointerCapture(e.pointerId);
+  });
+  cropVp.addEventListener("pointermove", (e) => {
+    if (!state.cropper.dragging) return;
+    state.cropper.x = e.clientX - state.cropper.startX;
+    state.cropper.y = e.clientY - state.cropper.startY;
+    updateCropperTransform();
+  });
+  cropVp.addEventListener("pointerup", () => {
+    state.cropper.dragging = false;
+  });
+  $("#cropZoomSlider").addEventListener("input", (e) => {
+    const mult = parseFloat(e.target.value) || 1;
+    state.cropper.scale = state.cropper.minScale * mult;
+    updateCropperTransform();
+  });
+  $("#cropResetBtn").addEventListener("click", () => {
+    state.cropper.scale = state.cropper.minScale;
+    state.cropper.x = 0;
+    state.cropper.y = 0;
+    $("#cropZoomSlider").value = "1";
+    updateCropperTransform();
+  });
+  $("#cropApplyBtn").addEventListener("click", applyCroppedAvatar);
+
+  // Modals: ONLY close via X / Hủy / Đóng buttons (do NOT close when clicking empty backdrop!)
+  $$("[data-close-modal]").forEach((btn) => {
+    btn.addEventListener("click", () => closeModal(btn.dataset.closeModal));
+  });
+
+  // Tab 2: Admin edits Giới thiệu tổ intro description
+  $("#openAboutIntroEditorBtn").addEventListener("click", () => {
+    $("#aboutIntroTextarea").value = state.settings.about_page_intro || state.settings.intro || "";
+    openModal("aboutIntroModal");
+  });
+  $("#aboutIntroForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const text = $("#aboutIntroTextarea").value.trim();
+    try {
+      const res = await apiFetch("/api/admin/settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ about_page_intro: text }),
+      });
+      state.settings = res.settings;
+      renderSettings();
+      closeModal("aboutIntroModal");
+      showToast("Đã cập nhật mô tả Giới thiệu tổ!", "success");
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  });
+
+  // Live avatar preview for New Teacher picker inside Activity Editor
+  $("#edNewTeacher").addEventListener("change", (e) => {
+    renderAvatarIntoEl($("#edNewTeacherAvatar"), e.target.value);
+  });
+
+  // Unified Activity Editor tabs & selectors
+  $$("#activityEditorTabs .pill-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const t = btn.dataset.edTab;
+      $$("#activityEditorTabs .pill-btn").forEach((b) => b.classList.toggle("active", b === btn));
+      $("#edPaneContent").classList.toggle("hidden", t !== "content");
+      $("#edPaneManage").classList.toggle("hidden", t !== "manage");
+      $("#edSaveAllBtn").classList.toggle("hidden", t !== "content");
+    });
+  });
+  $("#edActivitySelect").addEventListener("change", () => {
+    state.edDeleteIds = new Set();
+    renderEditorPhotosList();
+  });
+  $("#edYearSelect").addEventListener("change", () => {
+    state.edDeleteIds = new Set();
+    renderEditorPhotosList();
+  });
+
+  // Upload new photos inside Unified Activity Editor (auto balanced compression before upload!)
+  $("#edUploadNewBtn").addEventListener("click", async () => {
+    const filesInput = $("#edNewFiles");
+    if (!filesInput.files || !filesInput.files.length) {
+      showToast("Vui lòng chọn ít nhất 1 tệp hình ảnh.", "error");
+      return;
+    }
+    const uploadBtn = $("#edUploadNewBtn");
+    const origLabel = uploadBtn.textContent;
+    uploadBtn.disabled = true;
+    uploadBtn.textContent = "Đang tối ưu & tải ảnh...";
+    try {
+      const compressed = await Promise.all(
+        Array.from(filesInput.files).map((f) => compressImageFile(f, { maxSide: 1920, quality: 0.84 }))
+      );
+
+      let res;
+      if (state.cloudMode) {
+        const uploadedItems = await Promise.all(
+          compressed.map(async (f) => {
+            const up = await uploadDirectToSupabase("photos", f, f.name);
+            return { image_url: up.publicUrl, file_name: up.fileName };
+          })
+        );
+        res = await apiFetch("/api/photos", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            category: $("#edActivitySelect").value,
+            school_year: $("#edYearSelect").value,
+            title: $("#edNewTitle").value.trim(),
+            description: $("#edNewDesc").value.trim(),
+            event_date: $("#edNewDate").value,
+            teacher_group: $("#edNewTeacher").value.trim(),
+            items: uploadedItems,
+          }),
+        });
+      } else {
+        const fd = new FormData();
+        fd.append("category", $("#edActivitySelect").value);
+        fd.append("school_year", $("#edYearSelect").value);
+        fd.append("title", $("#edNewTitle").value.trim());
+        fd.append("description", $("#edNewDesc").value.trim());
+        fd.append("event_date", $("#edNewDate").value);
+        fd.append("teacher_group", $("#edNewTeacher").value.trim());
+        for (const f of compressed) {
+          fd.append("file", f, f.name);
+        }
+        res = await apiFetch("/api/photos", { method: "POST", body: fd });
+      }
+      filesInput.value = "";
+      $("#edNewTitle").value = "";
+      $("#edNewDesc").value = "";
+      showToast(`Đã tối ưu & thêm ${res.count || 1} ảnh vào hoạt động!`, "success");
+      await loadPublicData();
+      renderEditorPhotosList();
+    } catch (err) {
+      showToast(err.message, "error");
+    } finally {
+      uploadBtn.disabled = false;
+      uploadBtn.textContent = origLabel;
+    }
+  });
+
+  // Save ALL photo text/delete edits in Unified Activity Editor
+  $("#edSaveAllBtn").addEventListener("click", async () => {
+    const yr = $("#edYearSelect").value;
+    const updates = [];
+    $$("#edPhotosList [data-ed-photo-id]").forEach((row) => {
+      const id = Number(row.dataset.edPhotoId);
+      if (state.edDeleteIds.has(id)) return;
+      const teacherInput = row.querySelector(".ed-p-teacher");
+      updates.push({
+        id,
+        title: row.querySelector(".ed-p-title").value.trim(),
+        event_date: row.querySelector(".ed-p-date").value,
+        description: row.querySelector(".ed-p-desc").value.trim(),
+        school_year: yr,
+        teacher_group: teacherInput ? teacherInput.value.trim() : undefined,
+      });
+    });
+
+    try {
+      await apiFetch("/api/photos/batch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ updates, delete_ids: Array.from(state.edDeleteIds) }),
+      });
+      closeModal("activityEditorModal");
+      showToast("Đã lưu toàn bộ chỉnh sửa hoạt động!", "success");
+      await loadPublicData();
+      await loadAdminData();
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  });
+
+  // Admin: Create new activity inside Unified Editor
+  $("#createActivityForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const payload = {
+      name: $("#newActName").value.trim(),
+      layout_type: $("#newActLayout").value,
+      description: $("#newActDesc").value.trim(),
+    };
+    try {
+      await apiFetch("/api/activities", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      e.target.reset();
+      showToast(`Đã tạo hoạt động mới: ${payload.name}`, "success");
+      await loadPublicData();
+      openActivityEditor(payload.name);
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  });
+
+  // Avatar inputs launch the Interactive Circular Cropper!
+  $("#memberAvatarInput").addEventListener("change", (e) => {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    openAvatarCropper(file, "member");
+  });
+
+  $("#profileAvatarInput").addEventListener("change", (e) => {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    openAvatarCropper(file, "profile");
+  });
+
+  // Self-service Profile Save (uses cropped circular WebP blob; direct Supabase upload on cloud!)
+  $("#profileForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const errEl = $("#profileError");
+    errEl.classList.add("hidden");
+    try {
+      let res;
+      if (state.cloudMode) {
+        const payload = {
+          full_name: $("#profileFullName").value.trim(),
+          subject: $("#profileSubject").value.trim(),
+          qualification: $("#profileQualification").value.trim(),
+          email: $("#profileEmail").value.trim(),
+          bio: $("#profileBio").value.trim(),
+        };
+        const rawAvatar = state.croppedBlobs.profile || ($("#profileAvatarInput").files && $("#profileAvatarInput").files[0]);
+        if (rawAvatar) {
+          const ext = state.croppedBlobs.profile ? (state.croppedBlobs.profileExt || "webp") : null;
+          const up = await uploadDirectToSupabase("avatars", rawAvatar, ext ? `avatar_cropped.${ext}` : rawAvatar.name);
+          payload.avatar_url = up.publicUrl;
+        }
+        res = await apiFetch("/api/profile", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+      } else {
+        const fd = new FormData(e.target);
+        if (state.croppedBlobs.profile) {
+          const ext = state.croppedBlobs.profileExt || "webp";
+          fd.set("avatar", state.croppedBlobs.profile, `avatar_cropped.${ext}`);
+        }
+        res = await apiFetch("/api/profile", { method: "POST", body: fd });
+      }
+      state.user = res.user;
+      state.croppedBlobs.profile = null;
+      closeModal("profileModal");
+      showToast("Đã cập nhật hồ sơ cá nhân!", "success");
+      renderAuthUI();
+      await loadPublicData();
+    } catch (err) {
+      errEl.textContent = err.message;
+      errEl.classList.remove("hidden");
+    }
+  });
+
+  // Self-service Change Password
+  $("#passwordForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const errEl = $("#passwordError");
+    errEl.classList.add("hidden");
+    const cur = $("#pwdCurrent").value;
+    const nw = $("#pwdNew").value;
+    const cf = $("#pwdConfirm").value;
+    if (nw !== cf) {
+      errEl.textContent = "Mật khẩu xác nhận không khớp.";
+      errEl.classList.remove("hidden");
+      return;
+    }
+    try {
+      await apiFetch("/api/profile/password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ current_password: cur, new_password: nw }),
+      });
+      closeModal("passwordModal");
+      showToast("Đã đổi mật khẩu thành công!", "success");
+    } catch (err) {
+      errEl.textContent = err.message;
+      errEl.classList.remove("hidden");
+    }
+  });
+
+  // Save Member (Admin — uses cropped circular WebP blob; direct Supabase upload on cloud!)
+  $("#memberForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const errEl = $("#memberFormError");
+    errEl.classList.add("hidden");
+    const memberId = $("#memberIdInput").value;
+    const endpoint = memberId ? `/api/members/${memberId}` : "/api/members";
+    try {
+      let res;
+      if (state.cloudMode) {
+        const payload = {
+          full_name: $("#memberFullName").value.trim(),
+          position: $("#memberPosition").value,
+          subject: $("#memberSubject").value.trim(),
+          qualification: $("#memberQualification").value.trim(),
+          bio: $("#memberBio").value.trim(),
+        };
+        const rawAvatar = state.croppedBlobs.member || ($("#memberAvatarInput").files && $("#memberAvatarInput").files[0]);
+        if (rawAvatar) {
+          const ext = state.croppedBlobs.member ? (state.croppedBlobs.memberExt || "webp") : null;
+          const up = await uploadDirectToSupabase("avatars", rawAvatar, ext ? `avatar_cropped.${ext}` : rawAvatar.name);
+          payload.avatar_url = up.publicUrl;
+        }
+        res = await apiFetch(endpoint, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+      } else {
+        const fd = new FormData(e.target);
+        if (state.croppedBlobs.member) {
+          const ext = state.croppedBlobs.memberExt || "webp";
+          fd.set("avatar", state.croppedBlobs.member, `avatar_cropped.${ext}`);
+        }
+        res = await apiFetch(endpoint, { method: "POST", body: fd });
+      }
+      state.croppedBlobs.member = null;
+      closeModal("memberModal");
+      if (!memberId && res.created_account) {
+        showToast(
+          `Đã thêm GV! Tài khoản tự tạo: ${res.created_account.username} / ${res.created_account.password}`,
+          "success"
+        );
+      } else {
+        showToast("Đã cập nhật thông tin & ảnh giáo viên!", "success");
+      }
+      await loadPublicData();
+      await loadAdminData();
+    } catch (err) {
+      errEl.textContent = err.message;
+      errEl.classList.remove("hidden");
+    }
+  });
+
+  // Admin: Edit User Account
+  $("#editUserForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const errEl = $("#editUserError");
+    errEl.classList.add("hidden");
+    const uid = $("#editUserId").value;
+    const payload = {
+      username: $("#editUserUsername").value.trim(),
+      full_name: $("#editUserFullName").value.trim(),
+      title: $("#editUserTitle").value.trim(),
+      password: $("#editUserPassword").value,
+    };
+    try {
+      await apiFetch(`/api/admin/users/${uid}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      closeModal("editUserModal");
+      showToast("Đã cập nhật tài khoản thành công!", "success");
+      await loadAdminData();
+    } catch (err) {
+      errEl.textContent = err.message;
+      errEl.classList.remove("hidden");
+    }
+  });
+
+  // Local-only login test helpers (hidden automatically when deployed online!)
+  const isLocalHost = ["localhost", "127.0.0.1", "::1"].includes(window.location.hostname);
+  const demoBox = $("#demoAccountsBox");
+  if (isLocalHost && demoBox) {
+    $("#loginUsername").placeholder = "VD: thiluong, thinga, viethoang, admin...";
+    $("#loginPassword").placeholder = "Nhập mật khẩu...";
+    demoBox.innerHTML = `
+      <div class="demo-accounts-title">Điền nhanh tài khoản dùng thử</div>
+      <div class="demo-btn-row">
+        <button type="button" class="demo-role-btn" data-demo-user="admin" data-demo-pass="admin123">
+          <strong>Admin (Kỹ thuật)</strong>
+          <span>admin / admin123</span>
+        </button>
+        <button type="button" class="demo-role-btn" data-demo-user="thiluong" data-demo-pass="12345">
+          <strong>Giáo viên tổ</strong>
+          <span>thiluong / 12345</span>
+        </button>
+        <button type="button" class="demo-role-btn" data-demo-user="khach" data-demo-pass="khach123">
+          <strong>Khách</strong>
+          <span>khach / khach123</span>
+        </button>
+      </div>
+    `;
+    demoBox.classList.remove("hidden");
+    demoBox.querySelectorAll(".demo-role-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        $("#loginUsername").value = btn.dataset.demoUser;
+        $("#loginPassword").value = btn.dataset.demoPass;
+        $("#loginError").classList.add("hidden");
+      });
+    });
+  }
+
+  // Login submit
+  $("#loginForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const errEl = $("#loginError");
+    errEl.classList.add("hidden");
+    const username = $("#loginUsername").value.trim();
+    const password = $("#loginPassword").value;
+    try {
+      const data = await apiFetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username, password }),
+      });
+      state.token = data.token;
+      state.user = data.user;
+      state.editMode = false;
+      localStorage.setItem("hls_token", data.token);
+      closeModal("loginModal");
+      $("#loginForm").reset();
+      renderAuthUI();
+      renderHomeCategoryStrips();
+      renderMembers();
+      renderGallery();
+      await loadDocuments();
+      await loadAdminData();
+      showToast(`Đăng nhập thành công (${roleLabel(data.user.role)})`, "success");
+      navigateTo("tai-lieu");
+    } catch (err) {
+      errEl.textContent = err.message;
+      errEl.classList.remove("hidden");
+    }
+  });
+
+  // Logout
+  $("#logoutBtn").addEventListener("click", async () => {
+    try {
+      await apiFetch("/api/auth/logout", { method: "POST" });
+    } catch {}
+    state.user = null;
+    state.token = null;
+    state.editMode = false;
+    state.documents = [];
+    localStorage.removeItem("hls_token");
+    $("#accountDropdown").classList.remove("open");
+    renderAuthUI();
+    renderHomeCategoryStrips();
+    renderMembers();
+    renderGallery();
+    showToast("Đã đăng xuất khỏi hệ thống.");
+  });
+
+  // Upload or Edit document (direct Supabase Storage upload up to 50MB on cloud; multipart on local!)
+  $("#uploadDocForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const errEl = $("#uploadDocError");
+    errEl.classList.add("hidden");
+    const docId = $("#docIdInput").value;
+    const endpoint = docId ? `/api/documents/${docId}` : "/api/documents";
+    const submitBtn = $("#docSubmitBtn");
+    const origBtnText = submitBtn.textContent;
+    submitBtn.disabled = true;
+    submitBtn.textContent = "Đang lưu...";
+    try {
+      if (state.cloudMode) {
+        const payload = {
+          category: $("#docCategoryInput").value,
+          title: $("#docTitleInput").value.trim(),
+          school_year: $("#docYearInput").value,
+          semester: $("#docSemesterInput").value,
+          doc_date: $("#docDateInput").value,
+          summary: $("#docSummaryInput").value.trim(),
+          content: $("#docContentInput").value.trim(),
+        };
+        const fileEl = $("#docFileInput");
+        const docFile = fileEl && fileEl.files && fileEl.files[0];
+        if (docFile) {
+          submitBtn.textContent = "Đang tải tệp lên đám mây...";
+          const up = await uploadDirectToSupabase("docs", docFile, docFile.name);
+          payload.file_name = up.fileName;
+          payload.file_url = up.publicUrl;
+          payload.file_size = up.fileSize;
+        }
+        await apiFetch(endpoint, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+      } else {
+        const fd = new FormData(e.target);
+        await apiFetch(endpoint, { method: "POST", body: fd });
+      }
+      closeModal("uploadDocModal");
+      e.target.reset();
+      showToast(docId ? "Đã cập nhật nội dung tài liệu!" : "Đã lưu tài liệu mới vào kho!", "success");
+      await loadDocuments();
+      await loadAdminData();
+    } catch (err) {
+      errEl.textContent = err.message;
+      errEl.classList.remove("hidden");
+    } finally {
+      submitBtn.disabled = false;
+      submitBtn.textContent = origBtnText;
+    }
+  });
+
+  $("#docSearchInput").addEventListener("input", (e) => {
+    state.docSearch = e.target.value;
+    renderDocuments();
+  });
+
+  // Admin tabs
+  $$("#adminTabs .pill-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      $$("#adminTabs .pill-btn").forEach((b) => b.classList.toggle("active", b === btn));
+      const t = btn.dataset.tab;
+      $("#adminTabMembers").classList.toggle("hidden", t !== "members");
+      $("#adminTabUsers").classList.toggle("hidden", t !== "users");
+      $("#adminTabSettings").classList.toggle("hidden", t !== "settings");
+      $("#adminTabLogs").classList.toggle("hidden", t !== "logs");
+    });
+  });
+
+  $("#addUserForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const payload = Object.fromEntries(new FormData(e.target).entries());
+    try {
+      await apiFetch("/api/admin/users", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      e.target.reset();
+      showToast("Đã cấp tài khoản người dùng mới!", "success");
+      await loadAdminData();
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  });
+
+  $("#settingsForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const payload = Object.fromEntries(new FormData(e.target).entries());
+    try {
+      const res = await apiFetch("/api/admin/settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      state.settings = res.settings;
+      renderSettings();
+      showToast("Đã cập nhật thông tin tổ & chân trang!", "success");
+      await loadAdminData();
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  });
+
+  // Lightbox controls
+  $("#lightboxClose").addEventListener("click", closeLightbox);
+  $("#lightbox").addEventListener("click", (e) => {
+    if (e.target === $("#lightbox")) closeLightbox();
+  });
+  $("#lightboxPrev").addEventListener("click", () => {
+    state.lightboxIdx = (state.lightboxIdx - 1 + state.lightboxList.length) % state.lightboxList.length;
+    updateLightboxView();
+  });
+  $("#lightboxNext").addEventListener("click", () => {
+    state.lightboxIdx = (state.lightboxIdx + 1) % state.lightboxList.length;
+    updateLightboxView();
+  });
+  window.addEventListener("keydown", (e) => {
+    if ($("#lightbox").classList.contains("open")) {
+      if (e.key === "Escape") closeLightbox();
+      if (e.key === "ArrowLeft") $("#lightboxPrev").click();
+      if (e.key === "ArrowRight") $("#lightboxNext").click();
+    }
+  });
+}
+
+/* -------------------- Init -------------------- */
+(async function init() {
+  bindEvents();
+  await loadPublicData();
+  await checkSession();
+  const initialRoute = window.location.hash.replace(/^#\/?/, "") || "trang-chu";
+  navigateTo(initialRoute, false);
+})();

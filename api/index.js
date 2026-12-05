@@ -1,0 +1,1138 @@
+import crypto from "node:crypto";
+
+const SUPABASE_URL = (process.env.SUPABASE_URL || "").replace(/\/+$/, "");
+const SUPABASE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || "";
+
+const ALLOWED_PHOTO_EXT = new Set([".jpg", ".jpeg", ".png", ".webp", ".gif"]);
+const ALLOWED_DOC_EXT = new Set([
+  ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx",
+  ".txt", ".md", ".csv", ".zip", ".rar", ".jpg", ".jpeg", ".png", ".webp",
+]);
+
+/* -------------------- Helpers -------------------- */
+function getRealtimeSchoolYearInfo() {
+  // Vietnam timezone UTC+7
+  const now = new Date(Date.now() + 7 * 3600 * 1000);
+  const year = now.getUTCFullYear();
+  const month = now.getUTCMonth() + 1;
+  const day = now.getUTCDate();
+
+  const startY = month > 9 || (month === 9 && day >= 5) ? year : year - 1;
+  const currentYear = `${startY} - ${startY + 1}`;
+  const isSem1 = month > 9 || (month === 9 && day >= 5) || (month === 1 && day <= 15);
+  const currentSem = isSem1 ? "Học kỳ I" : "Học kỳ II";
+
+  const baseStart = Math.min(2026, startY);
+  const years = [];
+  for (let y = startY; y >= baseStart; y--) {
+    years.push(`${y} - ${y + 1}`);
+  }
+  return {
+    current_school_year: currentYear,
+    current_semester: currentSem,
+    available_school_years: years,
+  };
+}
+
+function stripAccents(str) {
+  return String(str || "")
+    .replace(/đ/g, "d")
+    .replace(/Đ/g, "D")
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "");
+}
+
+function makeTeacherUsername(fullName, existingSet) {
+  const cleaned = String(fullName || "")
+    .trim()
+    .replace(/^(cô|thầy|ông|bà|ths\.?|ts\.?|cn\.?|pgs\.?)\s+/i, "");
+  const words = stripAccents(cleaned).toLowerCase().match(/[a-z0-9]+/g) || [];
+  let base = "giaovien";
+  if (words.length >= 2) base = words[words.length - 2] + words[words.length - 1];
+  else if (words.length === 1) base = words[0];
+
+  let cand = base;
+  let n = 2;
+  while (existingSet.has(cand)) {
+    cand = `${base}${n}`;
+    n += 1;
+  }
+  existingSet.add(cand);
+  return cand;
+}
+
+function hashPassword(password, salt = null) {
+  const s = salt || crypto.randomBytes(16).toString("hex");
+  const dk = crypto.pbkdf2Sync(String(password), s, 100000, 32, "sha256");
+  return `${s}$${dk.toString("hex")}`;
+}
+
+function verifyPassword(password, stored) {
+  if (!stored || !stored.includes("$")) return false;
+  const [salt, hexHash] = stored.split("$", 2);
+  if (!salt || !hexHash) return false;
+  const dk = crypto.pbkdf2Sync(String(password), salt, 100000, 32, "sha256");
+  const expected = Buffer.from(hexHash, "hex");
+  if (dk.length !== expected.length) return false;
+  return crypto.timingSafeEqual(dk, expected);
+}
+
+function sanitizeFilename(filename) {
+  const raw = String(filename || "file").split(/[\\/]/).pop() || "file";
+  const dot = raw.lastIndexOf(".");
+  const ext = dot > 0 ? raw.slice(dot).toLowerCase() : "";
+  const stem = dot > 0 ? raw.slice(0, dot) : raw;
+  const asciiStem = stripAccents(stem)
+    .replace(/[^a-zA-Z0-9_\- ]+/g, "")
+    .trim()
+    .replace(/\s+/g, "_")
+    .slice(0, 56) || "file";
+  const stamp = new Date().toISOString().replace(/[-:T.Z]/g, "").slice(0, 14);
+  const rand = crypto.randomBytes(3).toString("hex");
+  return `${stamp}_${rand}_${asciiStem}${ext}`;
+}
+
+function getExt(filename) {
+  const raw = String(filename || "");
+  const dot = raw.lastIndexOf(".");
+  return dot > 0 ? raw.slice(dot).toLowerCase() : "";
+}
+
+function escapeHtml(str) {
+  return String(str || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function sendJson(res, data, status = 200, extraHeaders = {}) {
+  res.statusCode = status;
+  res.setHeader("Content-Type", "application/json; charset=utf-8");
+  res.setHeader("Cache-Control", "no-store");
+  for (const [k, v] of Object.entries(extraHeaders)) res.setHeader(k, v);
+  res.end(JSON.stringify(data));
+}
+
+function sendHtml(res, htmlStr, status = 200) {
+  res.statusCode = status;
+  res.setHeader("Content-Type", "text/html; charset=utf-8");
+  res.setHeader("Cache-Control", "no-store");
+  res.end(htmlStr);
+}
+
+async function readJsonBody(req) {
+  if (req.body && typeof req.body === "object" && !Buffer.isBuffer(req.body)) {
+    return req.body;
+  }
+  const chunks = [];
+  for await (const ch of req) chunks.push(ch);
+  const raw = Buffer.concat(chunks).toString("utf-8").trim();
+  if (!raw) return {};
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return {};
+  }
+}
+
+/* -------------------- Supabase REST Client (Zero Dependencies) -------------------- */
+async function sbQuery(table, query = "", { method = "GET", body = null, prefer = null } = {}) {
+  if (!SUPABASE_URL || !SUPABASE_KEY) {
+    throw new Error("Thiếu cấu hình SUPABASE_URL hoặc SUPABASE_SERVICE_ROLE_KEY trên Vercel.");
+  }
+  const url = `${SUPABASE_URL}/rest/v1/${table}${query ? `?${query}` : ""}`;
+  const headers = {
+    apikey: SUPABASE_KEY,
+    Authorization: `Bearer ${SUPABASE_KEY}`,
+    "Content-Type": "application/json",
+  };
+  if (prefer) headers.Prefer = prefer;
+  const resp = await fetch(url, {
+    method,
+    headers,
+    body: body !== null ? JSON.stringify(body) : undefined,
+  });
+  const text = await resp.text();
+  let parsed = null;
+  if (text) {
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      parsed = text;
+    }
+  }
+  if (!resp.ok) {
+    const msg =
+      (parsed && typeof parsed === "object" && (parsed.message || parsed.error || parsed.details)) ||
+      `Supabase error (${resp.status})`;
+    const err = new Error(msg);
+    err.status = resp.status;
+    err.code = parsed && parsed.code;
+    throw err;
+  }
+  return parsed;
+}
+
+async function sbCreateSignedUpload(bucket, objectPath) {
+  const url = `${SUPABASE_URL}/storage/v1/object/upload/sign/${bucket}/${objectPath}`;
+  const resp = await fetch(url, {
+    method: "POST",
+    headers: {
+      apikey: SUPABASE_KEY,
+      Authorization: `Bearer ${SUPABASE_KEY}`,
+      "Content-Type": "application/json",
+      "x-upsert": "true",
+    },
+    body: JSON.stringify({}),
+  });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok || !data.url) {
+    throw new Error(data.message || data.error || `Không thể tạo link tải lên bucket '${bucket}'.`);
+  }
+  const signedUrl = data.url.startsWith("http")
+    ? data.url
+    : `${SUPABASE_URL}/storage/v1${data.url.startsWith("/") ? "" : "/"}${data.url}`;
+  const publicUrl = `${SUPABASE_URL}/storage/v1/object/public/${bucket}/${objectPath}`;
+  return { signedUrl, publicUrl, token: data.token || "" };
+}
+
+async function sbDeleteStorageByPublicUrl(publicUrl) {
+  if (!publicUrl || !SUPABASE_URL) return;
+  const prefix = `${SUPABASE_URL}/storage/v1/object/public/`;
+  if (!publicUrl.startsWith(prefix)) return;
+  const rest = publicUrl.slice(prefix.length);
+  const slash = rest.indexOf("/");
+  if (slash <= 0) return;
+  const bucket = rest.slice(0, slash);
+  const objPath = decodeURIComponent(rest.slice(slash + 1));
+  try {
+    await fetch(`${SUPABASE_URL}/storage/v1/object/${bucket}`, {
+      method: "DELETE",
+      headers: {
+        apikey: SUPABASE_KEY,
+        Authorization: `Bearer ${SUPABASE_KEY}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ prefixes: [objPath] }),
+    });
+  } catch {
+    // non-fatal cleanup
+  }
+}
+
+async function logAction(user, action, detail = "") {
+  try {
+    await sbQuery("audit_logs", "", {
+      method: "POST",
+      body: {
+        user_name: user.full_name,
+        user_role: user.role,
+        action,
+        detail,
+      },
+    });
+  } catch {
+    // non-fatal
+  }
+}
+
+/* -------------------- Auth Helper -------------------- */
+function extractToken(req) {
+  const auth = req.headers.authorization || "";
+  if (auth.startsWith("Bearer ")) return auth.slice(7).trim();
+  const cookieHeader = req.headers.cookie || "";
+  const m = cookieHeader.match(/(?:^|;\s*)hls_token=([^;]+)/);
+  return m ? decodeURIComponent(m[1]) : null;
+}
+
+async function getCurrentUser(req) {
+  const token = extractToken(req);
+  if (!token) return null;
+  const sessions = await sbQuery("sessions", `token=eq.${encodeURIComponent(token)}&select=user_id&limit=1`);
+  if (!sessions || !sessions.length) return null;
+  const uid = sessions[0].user_id;
+  const users = await sbQuery(
+    "users",
+    `id=eq.${uid}&active=eq.1&select=id,username,full_name,role,title,email,member_id&limit=1`
+  );
+  if (!users || !users.length) return null;
+  const u = users[0];
+  if (u.member_id) {
+    const ms = await sbQuery(
+      "members",
+      `id=eq.${u.member_id}&select=avatar_url,subject,qualification,bio,position&limit=1`
+    );
+    if (ms && ms.length) {
+      Object.assign(u, ms[0]);
+    }
+  }
+  return u;
+}
+
+/* -------------------- Document Viewer HTML -------------------- */
+function buildDocViewerHtml(doc) {
+  const title = escapeHtml(doc.title || "Xem tài liệu");
+  const category = escapeHtml(doc.category || "");
+  const schoolYear = escapeHtml(doc.school_year || "");
+  const semester = escapeHtml(doc.semester || "");
+  const uploader = escapeHtml(doc.uploaded_by_name || "");
+  const docDate = escapeHtml(doc.doc_date || "");
+  const summary = escapeHtml(doc.summary || "");
+  const content = escapeHtml(doc.content || "");
+  const fileName = doc.file_name || "";
+  const fileUrl = doc.file_url || "";
+  const ext = getExt(fileName);
+
+  let previewBlock = "";
+  if (fileUrl) {
+    const safeUrl = escapeHtml(fileUrl);
+    if (ext === ".pdf") {
+      previewBlock = `<div class="preview-card"><iframe src="${safeUrl}" title="${title}"></iframe></div>`;
+    } else if ([".jpg", ".jpeg", ".png", ".webp", ".gif"].includes(ext)) {
+      previewBlock = `<div class="preview-card img-wrap"><img src="${safeUrl}" alt="${title}" /></div>`;
+    } else if ([".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx"].includes(ext)) {
+      const officeUrl = `https://view.officeapps.live.com/op/embed.aspx?src=${encodeURIComponent(fileUrl)}`;
+      previewBlock = `<div class="preview-card"><iframe src="${escapeHtml(officeUrl)}" title="${title}"></iframe></div>`;
+    } else {
+      previewBlock = `<div class="notice-card">Tệp đính kèm <strong>${escapeHtml(fileName)}</strong> — nhấn <strong>Tải tệp về máy</strong> ở góc phải để mở.</div>`;
+    }
+  }
+
+  const downloadBtn = fileUrl
+    ? `<a class="btn-download" href="${escapeHtml(fileUrl)}" download="${escapeHtml(fileName)}" target="_blank" rel="noopener">Tải tệp về máy</a>`
+    : "";
+
+  const contentBlock = content
+    ? `<div class="content-card"><h3>Nội dung chi tiết</h3><pre>${content}</pre></div>`
+    : "";
+
+  return `<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>${title} – Thư Viện Học Liệu Số</title>
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: "Be Vietnam Pro", system-ui, sans-serif; background: #f8fafc; color: #0f172a; }
+    .topbar { position: sticky; top: 0; z-index: 20; background: #0b2c54; color: #fff; padding: 14px 24px; display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+    .topbar h1 { margin: 0; font-size: 1.05rem; font-weight: 700; }
+    .topbar-meta { font-size: 0.82rem; color: #cbd5e1; margin-top: 3px; }
+    .btn-download { display: inline-flex; align-items: center; gap: 8px; padding: 9px 18px; border-radius: 8px; background: #2563eb; color: #fff; text-decoration: none; font-weight: 700; font-size: 0.88rem; }
+    .btn-download:hover { background: #1d4ed8; }
+    .wrap { max-width: 1040px; margin: 24px auto; padding: 0 20px 48px; display: grid; gap: 18px; }
+    .meta-card, .content-card, .notice-card { background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 20px 24px; }
+    .preview-card { background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; overflow: hidden; }
+    .preview-card iframe { width: 100%; height: 78vh; border: 0; display: block; }
+    .preview-card.img-wrap { padding: 16px; text-align: center; }
+    .preview-card img { max-width: 100%; border-radius: 8px; }
+    .content-card h3 { margin: 0 0 12px; font-size: 1rem; color: #0b2c54; }
+    .content-card pre { margin: 0; white-space: pre-wrap; font-family: inherit; line-height: 1.75; color: #334155; }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div>
+      <h1>${title}</h1>
+      <div class="topbar-meta">${category} • Năm học ${schoolYear} (${semester}) • Người đăng: ${uploader} ${docDate ? "• " + docDate : ""}</div>
+    </div>
+    ${downloadBtn}
+  </header>
+  <main class="wrap">
+    ${summary ? `<div class="meta-card"><strong>Tóm tắt:</strong> ${summary}</div>` : ""}
+    ${previewBlock}
+    ${contentBlock}
+  </main>
+</body>
+</html>`;
+}
+
+/* ==================== MAIN HANDLER ==================== */
+export default async function handler(req, res) {
+  try {
+    const u = new URL(req.url, `http://${req.headers.host || "localhost"}`);
+    const path = u.pathname;
+    const method = req.method || "GET";
+
+    /* -------------------- GET -------------------- */
+    if (method === "GET") {
+      // Document viewer in new tab
+      const mViewer = path.match(/^\/doc-viewer\/(\d+)$/);
+      if (mViewer) {
+        const user = await getCurrentUser(req);
+        if (!user) {
+          return sendHtml(
+            res,
+            "<!DOCTYPE html><html lang='vi'><body style='font-family:sans-serif;padding:40px;text-align:center;'><h2>Vui lòng đăng nhập để xem tài liệu nội bộ</h2><p><a href='/'>Quay lại trang chủ</a></p></body></html>",
+            401
+          );
+        }
+        const rows = await sbQuery("documents", `id=eq.${mViewer[1]}&limit=1`);
+        if (!rows || !rows.length) {
+          return sendHtml(res, "<h3>Không tìm thấy tài liệu.</h3>", 404);
+        }
+        return sendHtml(res, buildDocViewerHtml(rows[0]));
+      }
+
+      if (path === "/api/public/overview") {
+        const realtime = getRealtimeSchoolYearInfo();
+        const [settingsRows, activities, docFolders, members, photos] = await Promise.all([
+          sbQuery("settings", "select=key,value"),
+          sbQuery("activities", "select=*&order=sort_order.asc,id.asc"),
+          sbQuery("doc_folders", "select=*&order=sort_order.asc,id.asc"),
+          sbQuery("members", "select=*&order=role_rank.asc,id.asc"),
+          sbQuery("photos", "select=*&order=event_date.desc,id.desc"),
+        ]);
+        const settings = {};
+        for (const r of settingsRows || []) settings[r.key] = r.value;
+        settings.school_year = realtime.current_school_year;
+        return sendJson(res, {
+          cloud_mode: true,
+          settings,
+          realtime,
+          activities: activities || [],
+          doc_folders: docFolders || [],
+          members: members || [],
+          photos: photos || [],
+        });
+      }
+
+      if (path === "/api/auth/me") {
+        const user = await getCurrentUser(req);
+        return sendJson(res, { user });
+      }
+
+      if (path === "/api/documents") {
+        const user = await getCurrentUser(req);
+        if (!user) return sendJson(res, { error: "Vui lòng đăng nhập để xem Kho học liệu." }, 401);
+        const documents = await sbQuery("documents", "select=*&order=doc_date.desc,id.desc");
+        return sendJson(res, { documents: documents || [] });
+      }
+
+      if (path === "/api/admin/users") {
+        const user = await getCurrentUser(req);
+        if (!user || user.role !== "admin") {
+          return sendJson(res, { error: "Chỉ Admin mới có quyền xem danh sách tài khoản." }, 403);
+        }
+        const [users, logs] = await Promise.all([
+          sbQuery("users", "select=id,username,full_name,role,title,email,member_id,active,created_at&order=id.asc"),
+          sbQuery("audit_logs", "select=*&order=id.desc&limit=80"),
+        ]);
+        return sendJson(res, { users: users || [], logs: logs || [] });
+      }
+
+      return sendJson(res, { error: "Endpoint không tồn tại." }, 404);
+    }
+
+    /* -------------------- POST -------------------- */
+    if (method === "POST") {
+      // Signed direct upload URL for Supabase Storage (supports up to 50MB files cleanly!)
+      if (path === "/api/storage/sign-upload") {
+        const user = await getCurrentUser(req);
+        if (!user || !["admin", "teacher"].includes(user.role)) {
+          return sendJson(res, { error: "Bạn không có quyền tải tệp lên." }, 403);
+        }
+        const data = await readJsonBody(req);
+        const bucket = data.bucket;
+        if (!["avatars", "photos", "docs"].includes(bucket)) {
+          return sendJson(res, { error: "Bucket lưu trữ không hợp lệ." }, 400);
+        }
+        const origName = data.filename || "file";
+        const ext = getExt(origName);
+        if ((bucket === "avatars" || bucket === "photos") && !ALLOWED_PHOTO_EXT.has(ext)) {
+          return sendJson(res, { error: `Định dạng ảnh ${ext} không hỗ trợ.` }, 400);
+        }
+        if (bucket === "docs" && ext && !ALLOWED_DOC_EXT.has(ext)) {
+          return sendJson(res, { error: `Định dạng tài liệu ${ext} không hỗ trợ.` }, 400);
+        }
+        const safeName = sanitizeFilename(origName);
+        const signed = await sbCreateSignedUpload(bucket, safeName);
+        return sendJson(res, {
+          directUpload: true,
+          signedUrl: signed.signedUrl,
+          publicUrl: signed.publicUrl,
+          safeName,
+        });
+      }
+
+      // Login
+      if (path === "/api/auth/login") {
+        const data = await readJsonBody(req);
+        const username = String(data.username || "").trim().toLowerCase();
+        const password = String(data.password || "");
+        const rows = await sbQuery("users", `username=ilike.${encodeURIComponent(username)}&limit=1`);
+        const row = rows && rows.find((r) => r.username.toLowerCase() === username);
+        if (!row || !row.active || !verifyPassword(password, row.password_hash)) {
+          return sendJson(res, { error: "Tên đăng nhập hoặc mật khẩu chưa chính xác." }, 401);
+        }
+        const token = crypto.randomBytes(24).toString("hex");
+        await sbQuery("sessions", "", { method: "POST", body: { token, user_id: row.id } });
+        await logAction(row, "Đăng nhập hệ thống", `Tài khoản: ${row.username}`);
+
+        const userObj = {
+          id: row.id,
+          username: row.username,
+          full_name: row.full_name,
+          role: row.role,
+          title: row.title,
+          email: row.email,
+          member_id: row.member_id,
+        };
+        if (row.member_id) {
+          const ms = await sbQuery(
+            "members",
+            `id=eq.${row.member_id}&select=avatar_url,subject,qualification,bio,position&limit=1`
+          );
+          if (ms && ms.length) Object.assign(userObj, ms[0]);
+        }
+        const cookieVal = `hls_token=${token}; Path=/; HttpOnly; SameSite=Lax; Secure; Max-Age=2592000`;
+        return sendJson(res, { token, user: userObj }, 200, { "Set-Cookie": cookieVal });
+      }
+
+      // Logout
+      if (path === "/api/auth/logout") {
+        const token = extractToken(req);
+        if (token) {
+          await sbQuery("sessions", `token=eq.${encodeURIComponent(token)}`, { method: "DELETE" });
+        }
+        return sendJson(res, { ok: true }, 200, {
+          "Set-Cookie": "hls_token=; Path=/; HttpOnly; SameSite=Lax; Secure; Max-Age=0",
+        });
+      }
+
+      // Self-service Profile Update
+      if (path === "/api/profile") {
+        const user = await getCurrentUser(req);
+        if (!user) return sendJson(res, { error: "Vui lòng đăng nhập." }, 401);
+        const data = await readJsonBody(req);
+        const fullName = String(data.full_name || user.full_name).trim();
+        const email = data.email !== undefined ? String(data.email).trim() : user.email || "";
+        await sbQuery("users", `id=eq.${user.id}`, {
+          method: "PATCH",
+          body: { full_name: fullName, email },
+        });
+
+        if (user.member_id) {
+          const ms = await sbQuery("members", `id=eq.${user.member_id}&limit=1`);
+          if (ms && ms.length) {
+            const cur = ms[0];
+            const newAvatarUrl = data.avatar_url ? String(data.avatar_url).trim() : cur.avatar_url;
+            if (data.avatar_url && cur.avatar_url && cur.avatar_url !== newAvatarUrl) {
+              await sbDeleteStorageByPublicUrl(cur.avatar_url);
+            }
+            await sbQuery("members", `id=eq.${user.member_id}`, {
+              method: "PATCH",
+              body: {
+                full_name: fullName,
+                subject: data.subject ? String(data.subject).trim() : cur.subject,
+                qualification: data.qualification !== undefined ? String(data.qualification).trim() : cur.qualification,
+                bio: data.bio !== undefined ? String(data.bio).trim() : cur.bio,
+                email,
+                avatar_url: newAvatarUrl,
+              },
+            });
+          }
+        }
+        await logAction(user, "Cập nhật hồ sơ cá nhân", fullName);
+        const updatedUser = await getCurrentUser(req);
+        return sendJson(res, { user: updatedUser });
+      }
+
+      // Change password
+      if (path === "/api/profile/password") {
+        const user = await getCurrentUser(req);
+        if (!user) return sendJson(res, { error: "Vui lòng đăng nhập." }, 401);
+        const data = await readJsonBody(req);
+        const curPwd = String(data.current_password || "");
+        const newPwd = String(data.new_password || "");
+        if (newPwd.length < 4) {
+          return sendJson(res, { error: "Mật khẩu mới phải có ít nhất 4 ký tự." }, 400);
+        }
+        const rows = await sbQuery("users", `id=eq.${user.id}&select=password_hash&limit=1`);
+        if (!rows || !rows.length || !verifyPassword(curPwd, rows[0].password_hash)) {
+          return sendJson(res, { error: "Mật khẩu hiện tại không đúng." }, 400);
+        }
+        await sbQuery("users", `id=eq.${user.id}`, {
+          method: "PATCH",
+          body: { password_hash: hashPassword(newPwd) },
+        });
+        await logAction(user, "Đổi mật khẩu", user.username);
+        return sendJson(res, { ok: true });
+      }
+
+      // Admin: Create document folder
+      if (path === "/api/doc-folders") {
+        const user = await getCurrentUser(req);
+        if (!user || user.role !== "admin") {
+          return sendJson(res, { error: "Chỉ Admin mới có quyền tạo thư mục tài liệu." }, 403);
+        }
+        const data = await readJsonBody(req);
+        const name = String(data.name || "").trim();
+        if (!name) return sendJson(res, { error: "Vui lòng nhập tên thư mục." }, 400);
+        const all = await sbQuery("doc_folders", "select=sort_order&order=sort_order.desc&limit=1");
+        const nextOrder = all && all.length ? (all[0].sort_order || 10) + 1 : 1;
+        try {
+          const created = await sbQuery("doc_folders", "", {
+            method: "POST",
+            prefer: "return=representation",
+            body: { name, sort_order: nextOrder },
+          });
+          await logAction(user, "Tạo thư mục tài liệu", name);
+          return sendJson(res, { folder: created[0] }, 201);
+        } catch (e) {
+          return sendJson(res, { error: `Thư mục '${name}' đã tồn tại.` }, 409);
+        }
+      }
+
+      // Admin: Rename document folder
+      const mUpdFolder = path.match(/^\/api\/doc-folders\/(\d+)$/);
+      if (mUpdFolder) {
+        const user = await getCurrentUser(req);
+        if (!user || user.role !== "admin") {
+          return sendJson(res, { error: "Chỉ Admin mới có quyền đổi tên thư mục." }, 403);
+        }
+        const fid = Number(mUpdFolder[1]);
+        const data = await readJsonBody(req);
+        const newName = String(data.name || "").trim();
+        if (!newName) return sendJson(res, { error: "Tên thư mục không được để trống." }, 400);
+        const rows = await sbQuery("doc_folders", `id=eq.${fid}&limit=1`);
+        if (!rows || !rows.length) return sendJson(res, { error: "Không tìm thấy thư mục." }, 404);
+        const oldName = rows[0].name;
+        try {
+          const updated = await sbQuery("doc_folders", `id=eq.${fid}`, {
+            method: "PATCH",
+            prefer: "return=representation",
+            body: { name: newName },
+          });
+          if (newName !== oldName) {
+            await sbQuery("documents", `category=eq.${encodeURIComponent(oldName)}`, {
+              method: "PATCH",
+              body: { category: newName },
+            });
+          }
+          await logAction(user, "Đổi tên thư mục tài liệu", `${oldName} -> ${newName}`);
+          return sendJson(res, { folder: updated[0] });
+        } catch {
+          return sendJson(res, { error: `Tên thư mục '${newName}' đã tồn tại.` }, 409);
+        }
+      }
+
+      // Admin: Create activity
+      if (path === "/api/activities") {
+        const user = await getCurrentUser(req);
+        if (!user || user.role !== "admin") {
+          return sendJson(res, { error: "Chỉ Admin mới có quyền tạo hoạt động mới." }, 403);
+        }
+        const data = await readJsonBody(req);
+        const name = String(data.name || "").trim();
+        const layoutType = data.layout_type === "lesson_group" ? "lesson_group" : "zigzag";
+        const description = String(data.description || "").trim();
+        if (!name) return sendJson(res, { error: "Vui lòng nhập tên hoạt động." }, 400);
+        const all = await sbQuery("activities", "select=sort_order&order=sort_order.desc&limit=1");
+        const nextOrder = all && all.length ? (all[0].sort_order || 10) + 1 : 1;
+        try {
+          const created = await sbQuery("activities", "", {
+            method: "POST",
+            prefer: "return=representation",
+            body: { name, layout_type: layoutType, description, sort_order: nextOrder },
+          });
+          await logAction(user, "Tạo hoạt động mới", name);
+          return sendJson(res, { activity: created[0] }, 201);
+        } catch {
+          return sendJson(res, { error: `Hoạt động '${name}' đã tồn tại.` }, 409);
+        }
+      }
+
+      // Admin: Rename / edit activity
+      const mUpdAct = path.match(/^\/api\/activities\/(\d+)$/);
+      if (mUpdAct) {
+        const user = await getCurrentUser(req);
+        if (!user || user.role !== "admin") {
+          return sendJson(res, { error: "Chỉ Admin mới có quyền sửa tên hoạt động." }, 403);
+        }
+        const aid = Number(mUpdAct[1]);
+        const data = await readJsonBody(req);
+        const rows = await sbQuery("activities", `id=eq.${aid}&limit=1`);
+        if (!rows || !rows.length) return sendJson(res, { error: "Không tìm thấy hoạt động." }, 404);
+        const cur = rows[0];
+        const newName = String(data.name || cur.name).trim();
+        const layoutType = data.layout_type || cur.layout_type;
+        const description = data.description !== undefined ? String(data.description).trim() : cur.description;
+        try {
+          const updated = await sbQuery("activities", `id=eq.${aid}`, {
+            method: "PATCH",
+            prefer: "return=representation",
+            body: { name: newName, layout_type: layoutType, description },
+          });
+          if (newName !== cur.name) {
+            await sbQuery("photos", `category=eq.${encodeURIComponent(cur.name)}`, {
+              method: "PATCH",
+              body: { category: newName },
+            });
+          }
+          await logAction(user, "Chỉnh sửa hoạt động", `${cur.name} -> ${newName}`);
+          return sendJson(res, { activity: updated[0] });
+        } catch {
+          return sendJson(res, { error: `Tên hoạt động '${newName}' đã tồn tại.` }, 409);
+        }
+      }
+
+      // Batch update/delete photos
+      if (path === "/api/photos/batch") {
+        const user = await getCurrentUser(req);
+        if (!user || !["admin", "teacher"].includes(user.role)) {
+          return sendJson(res, { error: "Bạn không có quyền chỉnh sửa hoạt động." }, 403);
+        }
+        const data = await readJsonBody(req);
+        const updates = data.updates || [];
+        const deleteIds = data.delete_ids || [];
+
+        for (const item of updates) {
+          if (!item.id) continue;
+          const rows = await sbQuery("photos", `id=eq.${item.id}&limit=1`);
+          if (!rows || !rows.length) continue;
+          const cur = rows[0];
+          if (user.role !== "admin" && cur.uploaded_by !== user.id) continue;
+          await sbQuery("photos", `id=eq.${item.id}`, {
+            method: "PATCH",
+            body: {
+              title: String(item.title || cur.title).trim(),
+              description: item.description !== undefined ? String(item.description).trim() : cur.description,
+              event_date: String(item.event_date || cur.event_date).trim(),
+              school_year: String(item.school_year || cur.school_year).trim(),
+              teacher_group: item.teacher_group !== undefined ? String(item.teacher_group).trim() : cur.teacher_group,
+            },
+          });
+        }
+
+        for (const pid of deleteIds) {
+          const rows = await sbQuery("photos", `id=eq.${pid}&limit=1`);
+          if (!rows || !rows.length) continue;
+          const cur = rows[0];
+          if (user.role !== "admin" && cur.uploaded_by !== user.id) continue;
+          await sbDeleteStorageByPublicUrl(cur.image_url);
+          await sbQuery("photos", `id=eq.${pid}`, { method: "DELETE" });
+        }
+
+        await logAction(user, "Cập nhật nội dung hoạt động", `Sửa ${updates.length} ảnh, xóa ${deleteIds.length} ảnh`);
+        return sendJson(res, { ok: true });
+      }
+
+      // Save newly uploaded activity photos (JSON array after direct Supabase upload)
+      if (path === "/api/photos") {
+        const user = await getCurrentUser(req);
+        if (!user || !["admin", "teacher"].includes(user.role)) {
+          return sendJson(res, { error: "Chỉ Giáo viên trong tổ hoặc Admin mới có quyền tải ảnh lên." }, 403);
+        }
+        const data = await readJsonBody(req);
+        const items = data.items || [];
+        if (!items.length) {
+          return sendJson(res, { error: "Vui lòng chọn ít nhất một tệp hình ảnh." }, 400);
+        }
+        const rt = getRealtimeSchoolYearInfo();
+        const baseTitle = String(data.title || "").trim();
+        const category = String(data.category || "20/11").trim();
+        const schoolYear = String(data.school_year || rt.current_school_year).trim();
+        const teacherGroup = String(data.teacher_group || "").trim();
+        const description = String(data.description || "").trim();
+        const eventDate = String(data.event_date || new Date().toISOString().slice(0, 10)).trim();
+
+        const rowsToInsert = items.map((it, idx) => {
+          const stem = String(it.file_name || "anh").replace(/\.[^.]+$/, "");
+          const title = baseTitle
+            ? items.length > 1
+              ? `${baseTitle} (${idx + 1})`
+              : baseTitle
+            : `${category} – ${stem}`;
+          return {
+            title,
+            category,
+            school_year: schoolYear,
+            teacher_group: teacherGroup,
+            description,
+            event_date: eventDate,
+            image_url: it.image_url,
+            is_featured: 1,
+            uploaded_by: user.id,
+            uploaded_by_name: user.full_name,
+          };
+        });
+
+        const created = await sbQuery("photos", "", {
+          method: "POST",
+          prefer: "return=representation",
+          body: rowsToInsert,
+        });
+        await logAction(user, "Tải lên ảnh hoạt động", `[${category} • ${schoolYear}] ${created.length} ảnh`);
+        return sendJson(res, { photos: created, count: created.length }, 201);
+      }
+
+      // Create document
+      if (path === "/api/documents") {
+        const user = await getCurrentUser(req);
+        if (!user || !["admin", "teacher"].includes(user.role)) {
+          return sendJson(res, { error: "Chỉ Giáo viên trong tổ hoặc Admin mới có quyền đăng tải tài liệu." }, 403);
+        }
+        const data = await readJsonBody(req);
+        const title = String(data.title || "").trim();
+        if (!title) return sendJson(res, { error: "Vui lòng nhập tiêu đề tài liệu." }, 400);
+        const rt = getRealtimeSchoolYearInfo();
+        const created = await sbQuery("documents", "", {
+          method: "POST",
+          prefer: "return=representation",
+          body: {
+            code: "",
+            title,
+            category: String(data.category || "Biên bản họp tổ").trim(),
+            school_year: String(data.school_year || rt.current_school_year).trim(),
+            semester: String(data.semester || rt.current_semester).trim(),
+            doc_date: String(data.doc_date || new Date().toISOString().slice(0, 10)).trim(),
+            summary: String(data.summary || "").trim(),
+            content: String(data.content || "").trim(),
+            file_name: String(data.file_name || "").trim(),
+            file_url: String(data.file_url || "").trim(),
+            file_size: Number(data.file_size || 0),
+            uploaded_by: user.id,
+            uploaded_by_name: user.full_name,
+          },
+        });
+        await logAction(user, "Đăng tải tài liệu", title);
+        return sendJson(res, { document: created[0] }, 201);
+      }
+
+      // Update document
+      const mUpdDoc = path.match(/^\/api\/documents\/(\d+)$/);
+      if (mUpdDoc) {
+        const user = await getCurrentUser(req);
+        if (!user || !["admin", "teacher"].includes(user.role)) {
+          return sendJson(res, { error: "Bạn không có quyền chỉnh sửa tài liệu." }, 403);
+        }
+        const did = Number(mUpdDoc[1]);
+        const rows = await sbQuery("documents", `id=eq.${did}&limit=1`);
+        if (!rows || !rows.length) return sendJson(res, { error: "Không tìm thấy tài liệu." }, 404);
+        const cur = rows[0];
+        if (user.role !== "admin" && cur.uploaded_by !== user.id) {
+          return sendJson(res, { error: "Bạn chỉ có thể chỉnh sửa tài liệu do chính mình đăng tải." }, 403);
+        }
+        const data = await readJsonBody(req);
+        const newFileUrl = data.file_url ? String(data.file_url).trim() : cur.file_url;
+        if (data.file_url && cur.file_url && cur.file_url !== newFileUrl) {
+          await sbDeleteStorageByPublicUrl(cur.file_url);
+        }
+        const updated = await sbQuery("documents", `id=eq.${did}`, {
+          method: "PATCH",
+          prefer: "return=representation",
+          body: {
+            title: String(data.title || cur.title).trim(),
+            category: String(data.category || cur.category).trim(),
+            school_year: String(data.school_year || cur.school_year).trim(),
+            semester: String(data.semester || cur.semester).trim(),
+            doc_date: String(data.doc_date || cur.doc_date).trim(),
+            summary: data.summary !== undefined ? String(data.summary).trim() : cur.summary,
+            content: data.content !== undefined ? String(data.content).trim() : cur.content,
+            file_name: data.file_name ? String(data.file_name).trim() : cur.file_name,
+            file_url: newFileUrl,
+            file_size: data.file_size !== undefined ? Number(data.file_size) : cur.file_size,
+          },
+        });
+        await logAction(user, "Chỉnh sửa tài liệu", updated[0].title);
+        return sendJson(res, { document: updated[0] });
+      }
+
+      // Admin: Create member (+ auto-create teacher account pwd 12345)
+      if (path === "/api/members") {
+        const user = await getCurrentUser(req);
+        if (!user || user.role !== "admin") {
+          return sendJson(res, { error: "Chỉ Admin mới có quyền thêm thành viên tổ." }, 403);
+        }
+        const data = await readJsonBody(req);
+        const fullName = String(data.full_name || "").trim();
+        if (!fullName) return sendJson(res, { error: "Vui lòng nhập họ và tên giáo viên." }, 400);
+        const position = String(data.position || "Tổ viên").trim();
+        const rank = position.toLowerCase().includes("trưởng")
+          ? 1
+          : position.toLowerCase().includes("phó")
+          ? 2
+          : 3;
+        const colors = ["#0c2d57", "#1d4ed8", "#0284c7", "#0f766e", "#b45309", "#4338ca", "#be123c"];
+        const color = data.avatar_color || colors[fullName.length % colors.length];
+
+        const createdMembers = await sbQuery("members", "", {
+          method: "POST",
+          prefer: "return=representation",
+          body: {
+            full_name: fullName,
+            position,
+            role_rank: rank,
+            subject: String(data.subject || "Toán học").trim(),
+            qualification: String(data.qualification || "").trim(),
+            bio: String(data.bio || "").trim(),
+            email: String(data.email || "").trim(),
+            avatar_url: String(data.avatar_url || "").trim(),
+            avatar_color: color,
+          },
+        });
+        const m = createdMembers[0];
+
+        const allUsers = await sbQuery("users", "select=username");
+        const existingSet = new Set((allUsers || []).map((x) => x.username.toLowerCase()));
+        const uname = makeTeacherUsername(fullName, existingSet);
+        await sbQuery("users", "", {
+          method: "POST",
+          body: {
+            username: uname,
+            password_hash: hashPassword("12345"),
+            full_name: fullName,
+            role: "teacher",
+            title: position,
+            email: String(data.email || "").trim(),
+            member_id: m.id,
+            active: 1,
+          },
+        });
+        await logAction(user, "Thêm giáo viên & tài khoản", `${fullName} -> TK: ${uname} / 12345`);
+        return sendJson(res, { member: m, created_account: { username: uname, password: "12345" } }, 201);
+      }
+
+      // Update member
+      const mUpdMember = path.match(/^\/api\/members\/(\d+)$/);
+      if (mUpdMember) {
+        const user = await getCurrentUser(req);
+        const mid = Number(mUpdMember[1]);
+        if (!user || (user.role !== "admin" && user.member_id !== mid)) {
+          return sendJson(res, { error: "Bạn không có quyền cập nhật thông tin giáo viên này." }, 403);
+        }
+        const rows = await sbQuery("members", `id=eq.${mid}&limit=1`);
+        if (!rows || !rows.length) return sendJson(res, { error: "Không tìm thấy giáo viên." }, 404);
+        const cur = rows[0];
+        const data = await readJsonBody(req);
+        const fullName = String(data.full_name || cur.full_name).trim();
+        const position = String(data.position || cur.position).trim();
+        const rank = position.toLowerCase().includes("trưởng")
+          ? 1
+          : position.toLowerCase().includes("phó")
+          ? 2
+          : 3;
+        const newAvatarUrl = data.avatar_url ? String(data.avatar_url).trim() : cur.avatar_url;
+        if (data.avatar_url && cur.avatar_url && cur.avatar_url !== newAvatarUrl) {
+          await sbDeleteStorageByPublicUrl(cur.avatar_url);
+        }
+        const updated = await sbQuery("members", `id=eq.${mid}`, {
+          method: "PATCH",
+          prefer: "return=representation",
+          body: {
+            full_name: fullName,
+            position,
+            role_rank: rank,
+            subject: String(data.subject || cur.subject).trim(),
+            qualification: data.qualification !== undefined ? String(data.qualification).trim() : cur.qualification,
+            bio: data.bio !== undefined ? String(data.bio).trim() : cur.bio,
+            avatar_url: newAvatarUrl,
+          },
+        });
+        await sbQuery("users", `member_id=eq.${mid}`, {
+          method: "PATCH",
+          body: { full_name: fullName, title: position },
+        });
+        await logAction(user, "Cập nhật thông tin GV", fullName);
+        return sendJson(res, { member: updated[0] });
+      }
+
+      // Admin: Create extra user account
+      if (path === "/api/admin/users") {
+        const user = await getCurrentUser(req);
+        if (!user || user.role !== "admin") {
+          return sendJson(res, { error: "Chỉ Admin mới có quyền tạo tài khoản." }, 403);
+        }
+        const data = await readJsonBody(req);
+        const username = String(data.username || "").trim().toLowerCase().replace(/[^a-z0-9._-]/g, "");
+        const password = String(data.password || "12345");
+        const fullName = String(data.full_name || "").trim();
+        const role = data.role || "teacher";
+        if (!username || password.length < 4 || !fullName || !["admin", "teacher", "guest"].includes(role)) {
+          return sendJson(res, { error: "Thông tin tài khoản chưa hợp lệ (mật khẩu tối thiểu 4 ký tự)." }, 400);
+        }
+        try {
+          const created = await sbQuery("users", "", {
+            method: "POST",
+            prefer: "return=representation",
+            body: {
+              username,
+              password_hash: hashPassword(password),
+              full_name: fullName,
+              role,
+              title: String(data.title || "").trim(),
+              email: String(data.email || "").trim(),
+              active: 1,
+            },
+          });
+          await logAction(user, "Cấp tài khoản mới", `${username} (${role})`);
+          const u = created[0];
+          delete u.password_hash;
+          return sendJson(res, { user: u }, 201);
+        } catch {
+          return sendJson(res, { error: "Tên đăng nhập đã tồn tại." }, 409);
+        }
+      }
+
+      // Admin: Edit user account
+      const mUpdUser = path.match(/^\/api\/admin\/users\/(\d+)$/);
+      if (mUpdUser) {
+        const user = await getCurrentUser(req);
+        if (!user || user.role !== "admin") {
+          return sendJson(res, { error: "Chỉ Admin mới có quyền chỉnh sửa tài khoản." }, 403);
+        }
+        const uid = Number(mUpdUser[1]);
+        const rows = await sbQuery("users", `id=eq.${uid}&limit=1`);
+        if (!rows || !rows.length) return sendJson(res, { error: "Không tìm thấy tài khoản." }, 404);
+        const cur = rows[0];
+        const data = await readJsonBody(req);
+        const newUsername = String(data.username || cur.username).trim().toLowerCase().replace(/[^a-z0-9._-]/g, "");
+        if (!newUsername) {
+          return sendJson(res, { error: "Tên đăng nhập chỉ gồm chữ thường không dấu và số." }, 400);
+        }
+        const patch = {
+          username: newUsername,
+          full_name: String(data.full_name || cur.full_name).trim(),
+          title: data.title !== undefined ? String(data.title).trim() : cur.title,
+        };
+        const newPwd = String(data.password || "").trim();
+        if (newPwd) {
+          if (newPwd.length < 4) return sendJson(res, { error: "Mật khẩu mới tối thiểu 4 ký tự." }, 400);
+          patch.password_hash = hashPassword(newPwd);
+        }
+        try {
+          const updated = await sbQuery("users", `id=eq.${uid}`, {
+            method: "PATCH",
+            prefer: "return=representation",
+            body: patch,
+          });
+          await logAction(user, "Cập nhật tài khoản", `${cur.username} -> ${newUsername}`);
+          const u = updated[0];
+          delete u.password_hash;
+          return sendJson(res, { user: u });
+        } catch {
+          return sendJson(res, { error: `Tên đăng nhập '${newUsername}' đã tồn tại.` }, 409);
+        }
+      }
+
+      // Admin: Update settings
+      if (path === "/api/admin/settings") {
+        const user = await getCurrentUser(req);
+        if (!user || user.role !== "admin") {
+          return sendJson(res, { error: "Chỉ Admin mới có quyền cập nhật thông tin tổ." }, 403);
+        }
+        const data = await readJsonBody(req);
+        const allowed = new Set([
+          "department_name", "school_name", "slogan", "address", "phone", "email",
+          "intro", "about_page_intro", "hero_desc", "about_quote", "about_photo_url",
+        ]);
+        const upserts = [];
+        for (const [k, v] of Object.entries(data)) {
+          if (allowed.has(k) && typeof v === "string") {
+            upserts.push({ key: k, value: v.trim() });
+          }
+        }
+        if (upserts.length) {
+          await sbQuery("settings", "on_conflict=key", {
+            method: "POST",
+            prefer: "resolution=merge-duplicates",
+            body: upserts,
+          });
+        }
+        await logAction(user, "Cập nhật thông tin tổ", "Cập nhật cấu hình hiển thị / liên hệ");
+        const rows = await sbQuery("settings", "select=key,value");
+        const settings = {};
+        for (const r of rows || []) settings[r.key] = r.value;
+        settings.school_year = getRealtimeSchoolYearInfo().current_school_year;
+        return sendJson(res, { settings });
+      }
+
+      return sendJson(res, { error: "Endpoint không tồn tại." }, 404);
+    }
+
+    /* -------------------- DELETE -------------------- */
+    if (method === "DELETE") {
+      const user = await getCurrentUser(req);
+      if (!user) return sendJson(res, { error: "Vui lòng đăng nhập." }, 401);
+
+      const mFolder = path.match(/^\/api\/doc-folders\/(\d+)$/);
+      if (mFolder) {
+        if (user.role !== "admin") return sendJson(res, { error: "Chỉ Admin mới có quyền xóa thư mục." }, 403);
+        const fid = Number(mFolder[1]);
+        const rows = await sbQuery("doc_folders", `id=eq.${fid}&limit=1`);
+        if (rows && rows.length) {
+          const fname = rows[0].name;
+          const docs = await sbQuery("documents", `category=eq.${encodeURIComponent(fname)}&select=id&limit=1`);
+          if (docs && docs.length) {
+            return sendJson(res, { error: `Không thể xóa thư mục '${fname}' vì vẫn còn tài liệu bên trong.` }, 400);
+          }
+          await sbQuery("doc_folders", `id=eq.${fid}`, { method: "DELETE" });
+          await logAction(user, "Xóa thư mục tài liệu", fname);
+        }
+        return sendJson(res, { ok: true });
+      }
+
+      const mAct = path.match(/^\/api\/activities\/(\d+)$/);
+      if (mAct) {
+        if (user.role !== "admin") return sendJson(res, { error: "Chỉ Admin mới có quyền xóa hoạt động." }, 403);
+        const aid = Number(mAct[1]);
+        const rows = await sbQuery("activities", `id=eq.${aid}&limit=1`);
+        if (rows && rows.length) {
+          await sbQuery("activities", `id=eq.${aid}`, { method: "DELETE" });
+          await logAction(user, "Xóa danh mục hoạt động", rows[0].name);
+        }
+        return sendJson(res, { ok: true });
+      }
+
+      const mDoc = path.match(/^\/api\/documents\/(\d+)$/);
+      if (mDoc) {
+        const did = Number(mDoc[1]);
+        const rows = await sbQuery("documents", `id=eq.${did}&limit=1`);
+        if (!rows || !rows.length) return sendJson(res, { error: "Không tìm thấy tài liệu." }, 404);
+        const cur = rows[0];
+        if (user.role !== "admin" && cur.uploaded_by !== user.id) {
+          return sendJson(res, { error: "Bạn chỉ có quyền xóa tài liệu do chính mình đăng." }, 403);
+        }
+        await sbDeleteStorageByPublicUrl(cur.file_url);
+        await sbQuery("documents", `id=eq.${did}`, { method: "DELETE" });
+        await logAction(user, "Xóa tài liệu", cur.title);
+        return sendJson(res, { ok: true });
+      }
+
+      const mMember = path.match(/^\/api\/members\/(\d+)$/);
+      if (mMember) {
+        if (user.role !== "admin") return sendJson(res, { error: "Chỉ Admin mới có quyền xóa thành viên." }, 403);
+        const mid = Number(mMember[1]);
+        const rows = await sbQuery("members", `id=eq.${mid}&limit=1`);
+        if (rows && rows.length) {
+          await sbDeleteStorageByPublicUrl(rows[0].avatar_url);
+          await sbQuery("users", `member_id=eq.${mid}&role=eq.teacher`, { method: "DELETE" });
+          await sbQuery("members", `id=eq.${mid}`, { method: "DELETE" });
+          await logAction(user, "Xóa giáo viên & tài khoản", rows[0].full_name);
+        }
+        return sendJson(res, { ok: true });
+      }
+
+      const mUser = path.match(/^\/api\/admin\/users\/(\d+)$/);
+      if (mUser) {
+        if (user.role !== "admin") return sendJson(res, { error: "Chỉ Admin mới có quyền xóa tài khoản." }, 403);
+        const uid = Number(mUser[1]);
+        if (uid === user.id) return sendJson(res, { error: "Không thể tự xóa tài khoản đang đăng nhập." }, 400);
+        await sbQuery("users", `id=eq.${uid}`, { method: "DELETE" });
+        await logAction(user, "Xóa tài khoản", `ID #${uid}`);
+        return sendJson(res, { ok: true });
+      }
+
+      return sendJson(res, { error: "Endpoint không tồn tại." }, 404);
+    }
+
+    return sendJson(res, { error: "Method not allowed." }, 405);
+  } catch (err) {
+    console.error("[API ERROR]", err);
+    return sendJson(res, { error: err.message || "Lỗi máy chủ nội bộ." }, err.status || 500);
+  }
+}

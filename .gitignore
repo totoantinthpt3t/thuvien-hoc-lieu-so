@@ -1,0 +1,18 @@
+# Local SQLite database & local uploads (stored on Supabase in production)
+data/
+*.db
+*.sqlite*
+
+# Duplicate raw local asset folders (optimized copies live in public/activity-media and public/uploads/avatars)
+Ảnh hoạt động/
+Avatar/
+Tài liệu/
+
+# Python / OS / IDE artifacts
+__pycache__/
+*.pyc
+.env
+.env.local
+.DS_Store
+Thumbs.db
+.vercel/
