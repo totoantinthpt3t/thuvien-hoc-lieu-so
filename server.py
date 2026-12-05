@@ -668,28 +668,71 @@ def log_action(conn: sqlite3.Connection, user: dict, action: str, detail: str = 
     )
 
 
-def build_doc_viewer_html(doc: dict) -> str:
+def parse_doc_files(doc: dict) -> list:
+    if not doc:
+        return []
+    raw_url = (doc.get("file_url") or "").strip()
+    if raw_url.startswith("["):
+        try:
+            arr = json.loads(raw_url)
+            if isinstance(arr, list):
+                out = []
+                for x in arr:
+                    if isinstance(x, dict) and x.get("url"):
+                        out.append({
+                            "name": str(x.get("name") or "Tệp đính kèm"),
+                            "url": str(x.get("url")),
+                            "size": int(x.get("size") or 0),
+                        })
+                return out
+        except Exception:
+            pass
+    if raw_url:
+        return [{
+            "name": str(doc.get("file_name") or "Tệp đính kèm"),
+            "url": raw_url,
+            "size": int(doc.get("file_size") or 0),
+        }]
+    return []
+
+
+def serialize_doc_files(files: list) -> tuple:
+    clean = []
+    for x in (files or []):
+        if isinstance(x, dict) and x.get("url"):
+            clean.append({
+                "name": str(x.get("name") or "Tệp đính kèm").strip(),
+                "url": str(x.get("url")).strip(),
+                "size": int(x.get("size") or 0),
+            })
+    if not clean:
+        return "", "", 0, []
+    if len(clean) == 1:
+        return clean[0]["name"], clean[0]["url"], clean[0]["size"], clean
+    total_size = sum(f["size"] for f in clean)
+    label = f"{clean[0]['name']} (+{len(clean) - 1} tệp)"
+    return label, json.dumps(clean, ensure_ascii=False), total_size, clean
+
+
+def build_doc_viewer_html(doc: dict, active_idx: int = 0) -> str:
     title = html.escape(doc["title"] or "Xem tài liệu")
-    category = html.escape(doc["category"] or "")
-    school_year = html.escape(doc["school_year"] or "")
-    semester = html.escape(doc["semester"] or "")
-    uploader = html.escape(doc["uploaded_by_name"] or "")
-    doc_date = html.escape(doc["doc_date"] or "")
     summary = html.escape(doc["summary"] or "")
     content = html.escape(doc["content"] or "")
-    file_name = doc["file_name"] or ""
-    file_url = doc["file_url"] or ""
+    files = parse_doc_files(doc)
+    idx = max(0, min(active_idx, len(files) - 1)) if files else 0
+    active_file = files[idx] if files else None
+    file_name = active_file["name"] if active_file else ""
+    file_url = active_file["url"] if active_file else ""
+    has_tabs = len(files) > 1
 
-    dl_btn = ""
     viewer_body = ""
     if file_url:
         dl_href = f"{file_url}?download=1&name={urllib.parse.quote(file_name or 'tailieu')}"
-        dl_btn = f'<a class="btn-dl" href="{html.escape(dl_href)}">⬇ Tải tệp về máy ({html.escape(file_name)})</a>'
         ext = Path(file_name).suffix.lower()
         if ext == ".pdf":
             viewer_body = f'<iframe class="pdf-frame" src="{html.escape(file_url)}"></iframe>'
         elif ext in {".jpg", ".jpeg", ".png", ".webp", ".gif"}:
-            viewer_body = f'<div class="img-wrap"><img src="{html.escape(file_url)}" alt="{title}" /></div>'
+            viewer_body = f'<div class="img-wrap"><img src="{html.escape(file_url)}" alt="{html.escape(file_name)}" /></div>'
         else:
             viewer_body = f"""
             <div class="sheet">
@@ -704,10 +747,21 @@ def build_doc_viewer_html(doc: dict) -> str:
     else:
         viewer_body = f"""
         <div class="sheet">
+          <h2 style="margin:0 0 12px; color:#0b2c54;">{title}</h2>
           {f'<p class="summary"><strong>Tóm tắt:</strong> {summary}</p>' if summary else ''}
           <pre class="doc-text">{content or '(Chưa có nội dung văn bản chi tiết.)'}</pre>
         </div>
         """
+
+    tabs_bar = ""
+    if has_tabs:
+        tab_links = "".join(
+            f'<a class="file-tab {"active" if i == idx else ""}" href="/doc-viewer/{doc["id"]}?file={i}" title="{html.escape(f["name"])}">{i + 1}. {html.escape(f["name"])}</a>'
+            for i, f in enumerate(files)
+        )
+        tabs_bar = f'<nav class="file-tabs">{tab_links}</nav>'
+
+    vh_offset = "42px" if has_tabs else "0px"
 
     return f"""<!DOCTYPE html>
 <html lang="vi">
@@ -719,35 +773,25 @@ def build_doc_viewer_html(doc: dict) -> str:
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <style>
     * {{ box-sizing: border-box; }}
-    body {{ margin: 0; font-family: "Be Vietnam Pro", sans-serif; background: #f1f5f9; color: #0f172a; display: flex; flex-direction: column; min-height: 100vh; }}
-    .topbar {{ background: #0b2c54; color: #fff; padding: 14px 24px; display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; box-shadow: 0 2px 10px rgba(0,0,0,0.14); }}
-    .top-title {{ margin: 0; font-size: 1.02rem; font-weight: 700; }}
-    .top-meta {{ font-size: 0.78rem; color: rgba(255,255,255,0.78); margin-top: 3px; }}
-    .actions {{ display: flex; gap: 10px; align-items: center; }}
-    .btn-dl {{ background: #2563eb; color: #fff; text-decoration: none; padding: 9px 16px; border-radius: 8px; font-size: 0.85rem; font-weight: 600; border: none; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }}
+    html, body {{ margin: 0; padding: 0; width: 100%; height: 100%; font-family: "Be Vietnam Pro", sans-serif; background: #0f172a; color: #0f172a; }}
+    body.text-only {{ background: #f1f5f9; }}
+    .file-tabs {{ position: sticky; top: 0; z-index: 20; height: 42px; background: #f8fafc; border-bottom: 1px solid #e2e8f0; padding: 0 12px; display: flex; align-items: center; gap: 6px; overflow-x: auto; }}
+    .file-tab {{ flex-shrink: 0; max-width: 280px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 5px 12px; border-radius: 7px; font-size: 0.8rem; font-weight: 600; color: #334155; text-decoration: none; }}
+    .file-tab:hover {{ background: #e2e8f0; }}
+    .file-tab.active {{ background: #0b2c54; color: #fff; }}
+    .btn-dl {{ background: #2563eb; color: #fff; text-decoration: none; padding: 9px 16px; border-radius: 8px; font-size: 0.85rem; font-weight: 600; display: inline-flex; align-items: center; gap: 6px; }}
     .btn-dl:hover {{ background: #1d4ed8; }}
-    .btn-print {{ background: rgba(255,255,255,0.14); color: #fff; padding: 9px 14px; border-radius: 8px; font-size: 0.85rem; font-weight: 600; border: 1px solid rgba(255,255,255,0.25); cursor: pointer; }}
-    .pdf-frame {{ flex: 1; width: 100%; border: none; min-height: calc(100vh - 68px); background: #fff; }}
-    .img-wrap {{ flex: 1; display: grid; place-items: center; padding: 28px; }}
-    .img-wrap img {{ max-width: 100%; max-height: 82vh; border-radius: 10px; box-shadow: 0 12px 32px rgba(0,0,0,0.16); }}
+    .pdf-frame {{ display: block; width: 100%; height: calc(100vh - {vh_offset}); border: none; background: #1e293b; }}
+    .img-wrap {{ width: 100%; min-height: calc(100vh - {vh_offset}); display: grid; place-items: center; padding: 20px; background: #0f172a; }}
+    .img-wrap img {{ max-width: 100%; max-height: calc(100vh - {'82px' if has_tabs else '40px'}); border-radius: 8px; }}
     .sheet {{ max-width: 860px; width: calc(100% - 32px); margin: 28px auto; background: #fff; border-radius: 12px; padding: 28px 32px; box-shadow: 0 8px 28px rgba(15,23,42,0.08); }}
     .file-banner {{ display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; padding: 14px 16px; background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 10px; margin-bottom: 18px; font-size: 0.9rem; }}
     .summary {{ background: #f8fafc; border-left: 3px solid #2563eb; padding: 12px 14px; border-radius: 6px; font-size: 0.92rem; color: #334155; }}
     .doc-text {{ white-space: pre-wrap; font-family: inherit; font-size: 0.96rem; line-height: 1.8; color: #0f172a; margin: 16px 0 0; }}
-    @media print {{ .topbar {{ display: none; }} body {{ background: #fff; }} .sheet {{ box-shadow: none; margin: 0; width: 100%; }} }}
   </style>
 </head>
-<body>
-  <header class="topbar">
-    <div>
-      <h1 class="top-title">{title}</h1>
-      <div class="top-meta">{category} • Năm học {school_year} ({semester}) • Ngày: {doc_date} • Người đăng: {uploader}</div>
-    </div>
-    <div class="actions">
-      {dl_btn}
-      <button class="btn-print" onclick="window.print()">In / Lưu PDF</button>
-    </div>
-  </header>
+<body class="{'text-only' if not file_url else ''}">
+  {tabs_bar}
   {viewer_body}
 </body>
 </html>"""
@@ -876,7 +920,11 @@ class AppHandler(BaseHTTPRequestHandler):
             if not row:
                 self.send_error(404, "Không tìm thấy tài liệu")
                 return
-            self.send_html(build_doc_viewer_html(dict(row)))
+            try:
+                file_idx = int((query.get("file") or ["0"])[0])
+            except Exception:
+                file_idx = 0
+            self.send_html(build_doc_viewer_html(dict(row), file_idx))
             return
 
         if path.startswith("/activity-media/"):
@@ -982,6 +1030,8 @@ class AppHandler(BaseHTTPRequestHandler):
                 ).fetchall()
             ]
             conn.close()
+            for d in docs:
+                d["files"] = parse_doc_files(d)
             self.send_json({"documents": docs})
             return
 
@@ -1531,19 +1581,19 @@ class AppHandler(BaseHTTPRequestHandler):
                 self.send_json({"error": "Vui lòng nhập tiêu đề tài liệu."}, status=400)
                 return
 
-            cur_sy, cur_sem, _ = get_realtime_school_year_info()
+            cur_sy, _, _ = get_realtime_school_year_info()
             category = (fields.get("category") or "Biên bản họp tổ").strip()
             school_year = (fields.get("school_year") or cur_sy).strip()
-            semester = (fields.get("semester") or cur_sem).strip()
+            semester = ""
             doc_date = (fields.get("doc_date") or datetime.now().strftime("%Y-%m-%d")).strip()
             summary = (fields.get("summary") or "").strip()
             content = (fields.get("content") or "").strip()
 
-            file_name = ""
-            file_url = ""
-            file_size = 0
-            doc_file = first_file(files, "file")
-            if doc_file:
+            uploaded_items = list(files.get("files") or []) + list(files.get("file") or [])
+            saved_files = []
+            for doc_file in uploaded_items:
+                if not doc_file or not doc_file.get("filename"):
+                    continue
                 ext = Path(doc_file["filename"]).suffix.lower()
                 if ext not in ALLOWED_DOC_EXT:
                     self.send_json({"error": f"Định dạng tệp {ext} không được hỗ trợ."}, status=400)
@@ -1551,9 +1601,13 @@ class AppHandler(BaseHTTPRequestHandler):
                 safe_name = sanitize_filename(doc_file["filename"])
                 with open(UPLOAD_DOCS_DIR / safe_name, "wb") as f:
                     f.write(doc_file["data"])
-                file_name = doc_file["filename"]
-                file_url = f"/uploads/docs/{urllib.parse.quote(safe_name)}"
-                file_size = len(doc_file["data"])
+                saved_files.append({
+                    "name": doc_file["filename"],
+                    "url": f"/uploads/docs/{urllib.parse.quote(safe_name)}",
+                    "size": len(doc_file["data"]),
+                })
+
+            file_name, file_url, file_size, clean_files = serialize_doc_files(saved_files)
 
             conn = get_db()
             cur = conn.execute(
@@ -1583,6 +1637,7 @@ class AppHandler(BaseHTTPRequestHandler):
                 ).fetchone()
             )
             conn.close()
+            doc_row["files"] = clean_files
             self.send_json({"document": doc_row}, status=201)
             return
 
@@ -1618,17 +1673,26 @@ class AppHandler(BaseHTTPRequestHandler):
             title = (fields.get("title") or existing["title"]).strip()
             category = (fields.get("category") or existing["category"]).strip()
             school_year = (fields.get("school_year") or existing["school_year"] or cur_sy).strip()
-            semester = (fields.get("semester") or existing["semester"]).strip()
+            semester = ""
             doc_date = (fields.get("doc_date") or existing["doc_date"]).strip()
             summary = (fields.get("summary") if "summary" in fields else existing["summary"]).strip()
             content = (fields.get("content") if "content" in fields else existing["content"]).strip()
 
-            file_name = existing["file_name"] or ""
-            file_url = existing["file_url"] or ""
-            file_size = existing["file_size"] or 0
+            old_files = parse_doc_files(dict(existing))
+            if "existing_files" in fields:
+                try:
+                    kept_files = json.loads(fields.get("existing_files") or "[]")
+                    if not isinstance(kept_files, list):
+                        kept_files = []
+                except Exception:
+                    kept_files = old_files
+            else:
+                kept_files = list(old_files)
 
-            doc_file = first_file(files, "file")
-            if doc_file:
+            uploaded_items = list(files.get("files") or []) + list(files.get("file") or [])
+            for doc_file in uploaded_items:
+                if not doc_file or not doc_file.get("filename"):
+                    continue
                 ext = Path(doc_file["filename"]).suffix.lower()
                 if ext not in ALLOWED_DOC_EXT:
                     conn.close()
@@ -1637,16 +1701,22 @@ class AppHandler(BaseHTTPRequestHandler):
                 safe_name = sanitize_filename(doc_file["filename"])
                 with open(UPLOAD_DOCS_DIR / safe_name, "wb") as f:
                     f.write(doc_file["data"])
-                if file_url.startswith("/uploads/docs/"):
-                    old = UPLOAD_DOCS_DIR / os.path.basename(urllib.parse.unquote(file_url[len("/uploads/docs/"):]))
+                kept_files.append({
+                    "name": doc_file["filename"],
+                    "url": f"/uploads/docs/{urllib.parse.quote(safe_name)}",
+                    "size": len(doc_file["data"]),
+                })
+
+            file_name, file_url, file_size, clean_files = serialize_doc_files(kept_files)
+            keep_urls = {f["url"] for f in clean_files}
+            for of in old_files:
+                if of["url"] not in keep_urls and of["url"].startswith("/uploads/docs/"):
+                    old = UPLOAD_DOCS_DIR / os.path.basename(urllib.parse.unquote(of["url"][len("/uploads/docs/"):]))
                     if old.exists():
                         try:
                             old.unlink()
                         except Exception:
                             pass
-                file_name = doc_file["filename"]
-                file_url = f"/uploads/docs/{urllib.parse.quote(safe_name)}"
-                file_size = len(doc_file["data"])
 
             conn.execute(
                 """
@@ -1671,6 +1741,7 @@ class AppHandler(BaseHTTPRequestHandler):
                 ).fetchone()
             )
             conn.close()
+            doc_row["files"] = clean_files
             self.send_json({"document": doc_row})
             return
 
@@ -2003,13 +2074,14 @@ class AppHandler(BaseHTTPRequestHandler):
                 conn.close()
                 self.send_json({"error": "Bạn chỉ có quyền xóa tài liệu do mình đăng tải."}, status=403)
                 return
-            if row["file_url"] and row["file_url"].startswith("/uploads/docs/"):
-                fpath = UPLOAD_DOCS_DIR / os.path.basename(urllib.parse.unquote(row["file_url"][len("/uploads/docs/"):]))
-                if fpath.exists():
-                    try:
-                        fpath.unlink()
-                    except Exception:
-                        pass
+            for f in parse_doc_files(dict(row)):
+                if f["url"].startswith("/uploads/docs/"):
+                    fpath = UPLOAD_DOCS_DIR / os.path.basename(urllib.parse.unquote(f["url"][len("/uploads/docs/"):]))
+                    if fpath.exists():
+                        try:
+                            fpath.unlink()
+                        except Exception:
+                            pass
             conn.execute("DELETE FROM documents WHERE id = ?", (did,))
             log_action(conn, user, "Xóa tài liệu", row["title"])
             conn.commit()

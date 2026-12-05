@@ -370,7 +370,7 @@ function renderSettings() {
 
   if ($("#setDeptName")) {
     $("#setDeptName").value = dept;
-    $("#setSchoolYear").value = `${year} (${state.realtime.current_semester})`;
+    $("#setSchoolYear").value = year;
     $("#setSchoolName").value = school;
     $("#setSlogan").value = s.slogan || "";
     $("#setAddress").value = s.address || "";
@@ -1824,12 +1824,98 @@ function renderFolderManagerList() {
   });
 }
 
+function getDocFiles(d) {
+  if (!d) return [];
+  if (Array.isArray(d.files)) return d.files;
+  const rawUrl = String(d.file_url || "").trim();
+  if (rawUrl.startsWith("[")) {
+    try {
+      const arr = JSON.parse(rawUrl);
+      if (Array.isArray(arr)) {
+        return arr
+          .filter((x) => x && x.url)
+          .map((x) => ({
+            name: String(x.name || "Tệp đính kèm"),
+            url: String(x.url),
+            size: Number(x.size || 0),
+          }));
+      }
+    } catch {}
+  }
+  if (rawUrl) {
+    return [{ name: String(d.file_name || "Tệp đính kèm"), url: rawUrl, size: Number(d.file_size || 0) }];
+  }
+  return [];
+}
+
+function renderDocModalFileList(docId = null) {
+  const fileBar = $("#docCurrentFileBar");
+  if (!fileBar) return;
+  const existing = state.docEditExistingFiles || [];
+  const added = state.docEditNewFiles || [];
+  if (!existing.length && !added.length) {
+    fileBar.classList.add("hidden");
+    fileBar.innerHTML = "";
+    return;
+  }
+
+  fileBar.classList.remove("hidden");
+  const rows = [];
+
+  existing.forEach((f, idx) => {
+    const viewHref = docId ? `/doc-viewer/${docId}?file=${idx}` : f.url;
+    rows.push(`
+      <div class="doc-file-preview-row">
+        <div style="display:flex; align-items:center; gap:8px; min-width:0;">
+          <span class="doc-file-preview-tag">Đã lưu</span>
+          <span class="doc-file-preview-name" title="${escapeHtml(f.name)}">${escapeHtml(f.name)}</span>
+        </div>
+        <div class="doc-file-preview-actions">
+          <a class="btn-modal-cancel" style="padding:4px 10px; font-size:0.78rem; text-decoration:none;" href="${escapeHtml(viewHref)}" target="_blank" rel="noopener">Xem</a>
+          <button type="button" class="tbl-icon-btn danger" data-rm-existing-file="${idx}" title="Gỡ tệp này" aria-label="Gỡ tệp">${ICON_X}</button>
+        </div>
+      </div>
+    `);
+  });
+
+  added.forEach((f, idx) => {
+    rows.push(`
+      <div class="doc-file-preview-row">
+        <div style="display:flex; align-items:center; gap:8px; min-width:0;">
+          <span class="doc-file-preview-tag is-new">Mới chọn</span>
+          <span class="doc-file-preview-name" title="${escapeHtml(f.name)}">${escapeHtml(f.name)}</span>
+        </div>
+        <div class="doc-file-preview-actions">
+          <button type="button" class="tbl-icon-btn danger" data-rm-new-file="${idx}" title="Bỏ chọn tệp này" aria-label="Bỏ chọn">${ICON_X}</button>
+        </div>
+      </div>
+    `);
+  });
+
+  fileBar.innerHTML = rows.join("");
+
+  fileBar.querySelectorAll("[data-rm-existing-file]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const i = Number(btn.dataset.rmExistingFile);
+      state.docEditExistingFiles.splice(i, 1);
+      renderDocModalFileList(docId);
+    });
+  });
+
+  fileBar.querySelectorAll("[data-rm-new-file]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const i = Number(btn.dataset.rmNewFile);
+      state.docEditNewFiles.splice(i, 1);
+      renderDocModalFileList(docId);
+    });
+  });
+}
+
 function openDocModal(docId = null) {
   $("#uploadDocForm").reset();
   $("#uploadDocError").classList.add("hidden");
-  const fileBar = $("#docCurrentFileBar");
-  fileBar.classList.add("hidden");
-  fileBar.innerHTML = "";
+  state.docEditExistingFiles = [];
+  state.docEditNewFiles = [];
 
   const defaultCat = getDocFolderNames()[0] || "Biên bản họp tổ";
   if (docId) {
@@ -1841,17 +1927,10 @@ function openDocModal(docId = null) {
     renderDocCategorySegs(d.category || defaultCat);
     $("#docTitleInput").value = d.title || "";
     populateSchoolYearSelect($("#docYearInput"), d.school_year || state.realtime.current_school_year);
-    $("#docSemesterInput").value = d.semester || state.realtime.current_semester;
     $("#docDateInput").value = d.doc_date || "";
     $("#docSummaryInput").value = d.summary || "";
     $("#docContentInput").value = d.content || "";
-    if (d.file_name) {
-      fileBar.classList.remove("hidden");
-      fileBar.innerHTML = `
-        <span>Tệp hiện tại: <strong>${escapeHtml(d.file_name)}</strong></span>
-        <a class="btn-modal-cancel" style="padding:5px 12px; font-size:0.8rem; text-decoration:none;" href="/doc-viewer/${d.id}" target="_blank" rel="noopener">Xem tài liệu</a>
-      `;
-    }
+    state.docEditExistingFiles = getDocFiles(d).map((f) => ({ ...f }));
   } else {
     $("#docModalTitle").textContent = "Đăng tải Tài liệu / Biên bản / Chuyên đề";
     $("#docSubmitBtn").textContent = "Lưu vào Kho học liệu";
@@ -1861,10 +1940,10 @@ function openDocModal(docId = null) {
       $("#docYearInput"),
       state.docTreeYear !== "all" ? state.docTreeYear : state.realtime.current_school_year
     );
-    $("#docSemesterInput").value = state.realtime.current_semester || "Học kỳ I";
     $("#docDateInput").value = new Date().toISOString().slice(0, 10);
   }
 
+  renderDocModalFileList(docId);
   openModal("uploadDocModal");
 }
 
@@ -1980,21 +2059,16 @@ function renderDocuments() {
     .map((d) => {
       const canModify =
         isAdminUser() || (isTeacherUser() && d.uploaded_by === state.user.id);
+      const docFiles = getDocFiles(d);
       return `
         <article class="doc-item">
           <div class="doc-main">
             <div class="doc-badges">
               <span class="badge badge-cat">${escapeHtml(d.category)}</span>
               <span class="badge badge-code">Năm học ${escapeHtml(d.school_year || state.realtime.current_school_year)}</span>
+              ${docFiles.length > 1 ? `<span class="badge badge-files">${docFiles.length} tệp</span>` : ""}
             </div>
             <h4 class="doc-title" data-open-doc="${d.id}">${escapeHtml(d.title)}</h4>
-            <p class="doc-summary">${escapeHtml(d.summary || "Nhấn Xem tài liệu để đọc chi tiết và tải tệp.")}</p>
-            <div class="doc-meta-line">
-              <span>Ngày: <strong>${formatDateVN(d.doc_date)}</strong></span>
-              <span>Học kỳ: <strong>${escapeHtml(d.semester)}</strong></span>
-              <span>Người đăng: <strong>${escapeHtml(d.uploaded_by_name)}</strong></span>
-              ${d.file_name ? `<span>Đính kèm: <strong>${escapeHtml(d.file_name)}</strong></span>` : ""}
-            </div>
           </div>
           <div class="doc-actions">
             <a class="btn btn-primary btn-sm" href="/doc-viewer/${d.id}" target="_blank" rel="noopener">Xem tài liệu</a>
@@ -2035,22 +2109,45 @@ function renderDocuments() {
 function openDocDetail(docId) {
   const d = state.documents.find((x) => x.id === docId);
   if (!d) return;
+  const docFiles = getDocFiles(d);
 
   $("#detailDocBadges").innerHTML = `
     <span class="badge badge-cat">${escapeHtml(d.category)}</span>
     <span class="badge badge-code">Năm học ${escapeHtml(d.school_year || state.realtime.current_school_year)}</span>
+    ${docFiles.length > 1 ? `<span class="badge badge-files">${docFiles.length} tệp</span>` : ""}
   `;
   $("#detailDocTitle").textContent = d.title;
   $("#detailDocMeta").innerHTML = `
     <span>Ngày ban hành: <strong>${formatDateVN(d.doc_date)}</strong></span>
-    <span>Năm học: <strong>${escapeHtml(d.school_year || state.realtime.current_school_year)} (${escapeHtml(d.semester)})</strong></span>
+    <span>Năm học: <strong>${escapeHtml(d.school_year || state.realtime.current_school_year)}</strong></span>
     <span>Người đăng: <strong>${escapeHtml(d.uploaded_by_name)}</strong></span>
-    ${d.file_name ? `<span>Tệp đính kèm: <strong>${escapeHtml(d.file_name)}</strong></span>` : ""}
   `;
 
   $("#detailViewNewTabBtn").href = `/doc-viewer/${d.id}`;
-  $("#detailDocContent").textContent =
-    d.content || d.summary || "(Tài liệu này có tệp đính kèm — nhấn 'Xem tài liệu (tab mới)' ở dưới để xem trực tiếp và tải về.)";
+
+  const filesHtml = docFiles.length
+    ? `<div class="doc-detail-files">${docFiles
+        .map(
+          (f, idx) => `
+          <div class="doc-file-preview-row">
+            <span class="doc-file-preview-name" title="${escapeHtml(f.name)}">${idx + 1}. ${escapeHtml(f.name)}</span>
+            <div class="doc-file-preview-actions">
+              <a class="btn-modal-cancel" style="padding:4px 10px; font-size:0.78rem; text-decoration:none;" href="/doc-viewer/${d.id}?file=${idx}" target="_blank" rel="noopener">Xem</a>
+              <a class="btn-modal-cancel" style="padding:4px 10px; font-size:0.78rem; text-decoration:none;" href="${escapeHtml(f.url)}" download="${escapeHtml(f.name)}" target="_blank" rel="noopener">Tải về</a>
+            </div>
+          </div>`
+        )
+        .join("")}</div>`
+    : "";
+
+  const textBody = d.content || d.summary || "";
+  $("#detailDocContent").innerHTML = `${filesHtml}${
+    textBody
+      ? `<div style="white-space:pre-wrap;">${escapeHtml(textBody)}</div>`
+      : docFiles.length
+      ? ""
+      : `<div style="color:var(--text-muted);">(Tài liệu này chưa có nội dung mô tả.)</div>`
+  }`;
 
   openModal("docDetailModal");
 }
@@ -3342,7 +3439,17 @@ function bindEvents() {
     showToast("Đã đăng xuất khỏi hệ thống.");
   });
 
-  // Upload or Edit document (with top progress bar + fast background refresh!)
+  // Queue multiple files for document upload / edit
+  $("#docFileInput")?.addEventListener("change", (e) => {
+    const picked = Array.from(e.target.files || []);
+    if (!picked.length) return;
+    if (!Array.isArray(state.docEditNewFiles)) state.docEditNewFiles = [];
+    picked.forEach((f) => state.docEditNewFiles.push(f));
+    e.target.value = "";
+    renderDocModalFileList(Number($("#docIdInput").value) || null);
+  });
+
+  // Upload or Edit document (supports multiple files + top progress bar!)
   $("#uploadDocForm").addEventListener("submit", async (e) => {
     e.preventDefault();
     const errEl = $("#uploadDocError");
@@ -3353,42 +3460,57 @@ function bindEvents() {
     const origBtnText = submitBtn.textContent;
     submitBtn.disabled = true;
     submitBtn.textContent = "Đang lưu...";
-    modalProgress.start("uploadDocModal", 18);
+    modalProgress.start("uploadDocModal", 15);
     try {
+      const existingFiles = Array.isArray(state.docEditExistingFiles) ? state.docEditExistingFiles : [];
+      const newFiles = Array.isArray(state.docEditNewFiles) ? state.docEditNewFiles : [];
+
       if (state.cloudMode) {
+        const uploadedNew = [];
+        if (newFiles.length) {
+          for (let i = 0; i < newFiles.length; i++) {
+            const f = newFiles[i];
+            submitBtn.textContent = `Đang tải tệp ${i + 1}/${newFiles.length}...`;
+            const pct = 20 + Math.round(((i + 0.5) / newFiles.length) * 60);
+            modalProgress.set("uploadDocModal", pct);
+            const up = await uploadDirectToSupabase("docs", f, f.name);
+            uploadedNew.push({ name: up.fileName, url: up.publicUrl, size: up.fileSize });
+          }
+          modalProgress.set("uploadDocModal", 84);
+        }
+        const finalFiles = [...existingFiles, ...uploadedNew];
         const payload = {
           category: $("#docCategoryInput").value,
           title: $("#docTitleInput").value.trim(),
           school_year: $("#docYearInput").value,
-          semester: $("#docSemesterInput").value,
           doc_date: $("#docDateInput").value,
           summary: $("#docSummaryInput").value.trim(),
           content: $("#docContentInput").value.trim(),
+          files: finalFiles,
         };
-        const fileEl = $("#docFileInput");
-        const docFile = fileEl && fileEl.files && fileEl.files[0];
-        if (docFile) {
-          submitBtn.textContent = "Đang tải tệp lên đám mây...";
-          modalProgress.set("uploadDocModal", 42);
-          const up = await uploadDirectToSupabase("docs", docFile, docFile.name);
-          modalProgress.set("uploadDocModal", 78);
-          payload.file_name = up.fileName;
-          payload.file_url = up.publicUrl;
-          payload.file_size = up.fileSize;
-        }
         await apiFetch(endpoint, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(payload),
         });
       } else {
-        const fd = new FormData(e.target);
+        const fd = new FormData();
+        fd.append("category", $("#docCategoryInput").value);
+        fd.append("title", $("#docTitleInput").value.trim());
+        fd.append("school_year", $("#docYearInput").value);
+        fd.append("doc_date", $("#docDateInput").value);
+        fd.append("summary", $("#docSummaryInput").value.trim());
+        fd.append("content", $("#docContentInput").value.trim());
+        fd.append("existing_files", JSON.stringify(existingFiles));
+        newFiles.forEach((f) => fd.append("files", f, f.name));
         await apiFetch(endpoint, { method: "POST", body: fd });
       }
       await loadDocuments();
       modalProgress.done("uploadDocModal");
       closeModal("uploadDocModal");
       e.target.reset();
+      state.docEditExistingFiles = [];
+      state.docEditNewFiles = [];
       showToast(docId ? "Đã cập nhật nội dung tài liệu!" : "Đã lưu tài liệu mới vào kho!", "success");
     } catch (err) {
       modalProgress.fail("uploadDocModal");

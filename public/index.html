@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/styles.css?v=20" />
+  <link rel="stylesheet" href="/styles.css?v=21" />
 </head>
 <body>
   <!-- ==================== HEADER ==================== -->
@@ -797,27 +797,17 @@
               <select name="school_year" id="docYearInput" required></select>
             </div>
             <div class="field">
-              <label>Học kỳ *</label>
-              <select name="semester" id="docSemesterInput">
-                <option value="Học kỳ I">Học kỳ I</option>
-                <option value="Học kỳ II">Học kỳ II</option>
-                <option value="Cả năm">Cả năm</option>
-              </select>
-            </div>
-          </div>
-
-          <div class="form-row-2">
-            <div class="field">
               <label>Ngày ban hành</label>
               <input name="doc_date" type="date" id="docDateInput" />
             </div>
-            <div class="field">
-              <label>Tệp đính kèm (PDF, Word, Excel, PPT...)</label>
-              <input name="file" id="docFileInput" type="file" accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.zip,.jpg,.jpeg,.png" />
-            </div>
           </div>
 
-          <div id="docCurrentFileBar" class="doc-file-preview-bar hidden"></div>
+          <div class="field">
+            <label>Tệp đính kèm (có thể chọn nhiều tệp: PDF, Word, Excel, PPT, ảnh...)</label>
+            <input name="files" id="docFileInput" type="file" multiple accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.zip,.jpg,.jpeg,.png,.webp" />
+          </div>
+
+          <div id="docCurrentFileBar" class="doc-file-preview-list hidden"></div>
 
           <div class="field">
             <label>Tóm tắt ngắn</label>
@@ -1061,6 +1051,6 @@
 
   <div class="toast-container" id="toastContainer"></div>
 
-  <script src="/app.js?v=20"></script>
+  <script src="/app.js?v=21"></script>
 </body>
 </html>

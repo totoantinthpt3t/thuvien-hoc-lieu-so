@@ -329,19 +329,63 @@ async function getCurrentUser(req) {
   return u;
 }
 
+/* -------------------- Document Multi-File Helpers -------------------- */
+function parseDocFiles(doc) {
+  if (!doc) return [];
+  const rawUrl = String(doc.file_url || "").trim();
+  if (rawUrl.startsWith("[")) {
+    try {
+      const arr = JSON.parse(rawUrl);
+      if (Array.isArray(arr)) {
+        return arr
+          .filter((x) => x && x.url)
+          .map((x) => ({
+            name: String(x.name || "Tệp đính kèm"),
+            url: String(x.url),
+            size: Number(x.size || 0),
+          }));
+      }
+    } catch {}
+  }
+  if (rawUrl) {
+    return [{ name: String(doc.file_name || "Tệp đính kèm"), url: rawUrl, size: Number(doc.file_size || 0) }];
+  }
+  return [];
+}
+
+function serializeDocFiles(files) {
+  const clean = (Array.isArray(files) ? files : [])
+    .filter((x) => x && x.url)
+    .map((x) => ({
+      name: String(x.name || "Tệp đính kèm").trim(),
+      url: String(x.url).trim(),
+      size: Number(x.size || 0),
+    }));
+  if (!clean.length) return { file_name: "", file_url: "", file_size: 0, files: [] };
+  if (clean.length === 1) {
+    return { file_name: clean[0].name, file_url: clean[0].url, file_size: clean[0].size, files: clean };
+  }
+  const totalSize = clean.reduce((s, f) => s + f.size, 0);
+  return {
+    file_name: `${clean[0].name} (+${clean.length - 1} tệp)`,
+    file_url: JSON.stringify(clean),
+    file_size: totalSize,
+    files: clean,
+  };
+}
+
 /* -------------------- Document Viewer HTML (Full-Screen Edge-to-Edge Native Viewer) -------------------- */
-function buildDocViewerHtml(doc) {
+function buildDocViewerHtml(doc, activeIdx = 0) {
   const title = escapeHtml(doc.title || "Xem tài liệu");
-  const category = escapeHtml(doc.category || "");
-  const schoolYear = escapeHtml(doc.school_year || "");
-  const semester = escapeHtml(doc.semester || "");
-  const uploader = escapeHtml(doc.uploaded_by_name || "");
-  const docDate = escapeHtml(doc.doc_date || "");
   const summary = escapeHtml(doc.summary || "");
   const content = escapeHtml(doc.content || "");
-  const fileName = doc.file_name || "";
-  const fileUrl = doc.file_url || "";
+  const files = parseDocFiles(doc);
+  const idx = files.length ? Math.max(0, Math.min(Number(activeIdx) || 0, files.length - 1)) : 0;
+  const activeFile = files[idx] || null;
+  const fileName = activeFile ? activeFile.name : "";
+  const fileUrl = activeFile ? activeFile.url : "";
   const ext = getExt(fileName);
+  const hasTabs = files.length > 1;
 
   let previewBlock = "";
   if (fileUrl) {
@@ -349,26 +393,33 @@ function buildDocViewerHtml(doc) {
     if (ext === ".pdf") {
       previewBlock = `<iframe class="full-frame" src="${safeUrl}" title="${title}"></iframe>`;
     } else if ([".jpg", ".jpeg", ".png", ".webp", ".gif", ".jfif"].includes(ext)) {
-      previewBlock = `<div class="full-img-stage"><img src="${safeUrl}" alt="${title}" /></div>`;
+      previewBlock = `<div class="full-img-stage"><img src="${safeUrl}" alt="${escapeHtml(fileName)}" /></div>`;
     } else if ([".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx"].includes(ext)) {
       const officeUrl = `https://view.officeapps.live.com/op/embed.aspx?src=${encodeURIComponent(fileUrl)}`;
-      previewBlock = `<iframe class="full-frame" src="${escapeHtml(officeUrl)}" title="${title}"></iframe>`;
+      previewBlock = `<iframe class="full-frame" src="${escapeHtml(officeUrl)}" title="${escapeHtml(fileName)}"></iframe>`;
     } else {
-      previewBlock = `<div class="text-wrap"><div class="notice-card">Tệp đính kèm <strong>${escapeHtml(fileName)}</strong> — nhấn <strong>Tải tệp về máy</strong> ở góc trên phải để mở.</div></div>`;
+      previewBlock = `<div class="text-wrap"><div class="notice-card">Tệp đính kèm <strong>${escapeHtml(fileName)}</strong> — <a class="btn-download" href="${safeUrl}" download="${escapeHtml(fileName)}" target="_blank" rel="noopener">Tải tệp về máy</a></div></div>`;
     }
   }
 
-  const downloadBtn = fileUrl
-    ? `<a class="btn-download" href="${escapeHtml(fileUrl)}" download="${escapeHtml(fileName)}" target="_blank" rel="noopener">Tải tệp về máy</a>`
+  const tabsBar = hasTabs
+    ? `<nav class="file-tabs">${files
+        .map(
+          (f, i) =>
+            `<a class="file-tab ${i === idx ? "active" : ""}" href="/doc-viewer/${doc.id}?file=${i}" title="${escapeHtml(f.name)}">${i + 1}. ${escapeHtml(f.name)}</a>`
+        )
+        .join("")}</nav>`
     : "";
 
   const extraTextBlock =
-    summary || content
+    !fileUrl && (summary || content)
       ? `<section class="text-wrap">
           ${summary ? `<div class="meta-card"><strong>Tóm tắt:</strong> ${summary}</div>` : ""}
-          ${content ? `<div class="content-card"><h3>Nội dung chi tiết</h3><pre>${content}</pre></div>` : ""}
+          ${content ? `<div class="content-card"><h3>${title}</h3><pre>${content}</pre></div>` : ""}
          </section>`
       : "";
+
+  const vhOffset = hasTabs ? "42px" : "0px";
 
   return `<!DOCTYPE html>
 <html lang="vi">
@@ -382,29 +433,23 @@ function buildDocViewerHtml(doc) {
     * { box-sizing: border-box; }
     html, body { margin: 0; padding: 0; width: 100%; height: 100%; font-family: "Be Vietnam Pro", system-ui, sans-serif; background: #0f172a; color: #0f172a; }
     body.text-only { background: #f8fafc; }
-    .topbar { position: sticky; top: 0; z-index: 20; height: 54px; background: #0b2c54; color: #fff; padding: 0 20px; display: flex; align-items: center; justify-content: space-between; gap: 16px; border-bottom: 1px solid rgba(255,255,255,0.12); }
-    .topbar-left { min-width: 0; }
-    .topbar h1 { margin: 0; font-size: 0.98rem; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .topbar-meta { font-size: 0.76rem; color: #cbd5e1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .btn-download { flex-shrink: 0; display: inline-flex; align-items: center; gap: 8px; padding: 7px 15px; border-radius: 8px; background: #2563eb; color: #fff; text-decoration: none; font-weight: 700; font-size: 0.84rem; }
+    .file-tabs { position: sticky; top: 0; z-index: 20; height: 42px; background: #f8fafc; border-bottom: 1px solid #e2e8f0; padding: 0 12px; display: flex; align-items: center; gap: 6px; overflow-x: auto; }
+    .file-tab { flex-shrink: 0; max-width: 280px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 5px 12px; border-radius: 7px; font-size: 0.8rem; font-weight: 600; color: #334155; text-decoration: none; border: 1px solid transparent; }
+    .file-tab:hover { background: #e2e8f0; }
+    .file-tab.active { background: #0b2c54; color: #fff; }
+    .btn-download { display: inline-flex; align-items: center; gap: 6px; padding: 7px 14px; border-radius: 8px; background: #2563eb; color: #fff; text-decoration: none; font-weight: 700; font-size: 0.84rem; margin-left: 8px; }
     .btn-download:hover { background: #1d4ed8; }
-    .full-frame { display: block; width: 100%; height: calc(100vh - 54px); border: 0; background: #1e293b; }
-    .full-img-stage { width: 100%; min-height: calc(100vh - 54px); display: flex; align-items: center; justify-content: center; padding: 16px; background: #0f172a; }
-    .full-img-stage img { max-width: 100%; max-height: calc(100vh - 86px); object-fit: contain; border-radius: 6px; }
+    .full-frame { display: block; width: 100%; height: calc(100vh - ${vhOffset}); border: 0; background: #1e293b; }
+    .full-img-stage { width: 100%; min-height: calc(100vh - ${vhOffset}); display: flex; align-items: center; justify-content: center; padding: 16px; background: #0f172a; }
+    .full-img-stage img { max-width: 100%; max-height: calc(100vh - ${hasTabs ? "74px" : "32px"}); object-fit: contain; border-radius: 6px; }
     .text-wrap { max-width: 1040px; margin: 0 auto; padding: 24px 20px 44px; display: grid; gap: 16px; background: #f8fafc; }
     .meta-card, .content-card, .notice-card { background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 20px 24px; }
-    .content-card h3 { margin: 0 0 12px; font-size: 1rem; color: #0b2c54; }
+    .content-card h3 { margin: 0 0 12px; font-size: 1.05rem; color: #0b2c54; }
     .content-card pre { margin: 0; white-space: pre-wrap; font-family: inherit; line-height: 1.75; color: #334155; }
   </style>
 </head>
 <body class="${fileUrl ? "" : "text-only"}">
-  <header class="topbar">
-    <div class="topbar-left">
-      <h1>${title}</h1>
-      <div class="topbar-meta">${category} • Năm học ${schoolYear} (${semester}) • Người đăng: ${uploader} ${docDate ? "• " + docDate : ""}</div>
-    </div>
-    ${downloadBtn}
-  </header>
+  ${tabsBar}
   ${previewBlock}
   ${extraTextBlock}
 </body>
@@ -435,7 +480,8 @@ export default async function handler(req, res) {
         if (!rows || !rows.length) {
           return sendHtml(res, "<h3>Không tìm thấy tài liệu.</h3>", 404);
         }
-        return sendHtml(res, buildDocViewerHtml(rows[0]));
+        const fileIdx = Number(u.searchParams.get("file") || 0);
+        return sendHtml(res, buildDocViewerHtml(rows[0], fileIdx));
       }
 
       if (path === "/api/public/overview") {
@@ -470,7 +516,8 @@ export default async function handler(req, res) {
         const user = await getCurrentUser(req);
         if (!user) return sendJson(res, { error: "Vui lòng đăng nhập để xem Kho học liệu." }, 401);
         const documents = await sbQuery("documents", "select=*&order=doc_date.desc,id.desc");
-        return sendJson(res, { documents: documents || [] });
+        const enriched = (documents || []).map((d) => ({ ...d, files: parseDocFiles(d) }));
+        return sendJson(res, { documents: enriched });
       }
 
       if (path === "/api/admin/storage-stats") {
@@ -961,6 +1008,12 @@ export default async function handler(req, res) {
         const title = String(data.title || "").trim();
         if (!title) return sendJson(res, { error: "Vui lòng nhập tiêu đề tài liệu." }, 400);
         const rt = getRealtimeSchoolYearInfo();
+        const incomingFiles = Array.isArray(data.files)
+          ? data.files
+          : data.file_url
+          ? [{ name: data.file_name || "Tệp đính kèm", url: data.file_url, size: Number(data.file_size || 0) }]
+          : [];
+        const ser = serializeDocFiles(incomingFiles);
         const created = await sbQuery("documents", "", {
           method: "POST",
           prefer: "return=representation",
@@ -969,19 +1022,19 @@ export default async function handler(req, res) {
             title,
             category: String(data.category || "Biên bản họp tổ").trim(),
             school_year: String(data.school_year || rt.current_school_year).trim(),
-            semester: String(data.semester || rt.current_semester).trim(),
+            semester: "",
             doc_date: String(data.doc_date || new Date().toISOString().slice(0, 10)).trim(),
             summary: String(data.summary || "").trim(),
             content: String(data.content || "").trim(),
-            file_name: String(data.file_name || "").trim(),
-            file_url: String(data.file_url || "").trim(),
-            file_size: Number(data.file_size || 0),
+            file_name: ser.file_name,
+            file_url: ser.file_url,
+            file_size: ser.file_size,
             uploaded_by: user.id,
             uploaded_by_name: user.full_name,
           },
         });
         await logAction(user, "Đăng tải tài liệu", title);
-        return sendJson(res, { document: created[0] }, 201);
+        return sendJson(res, { document: { ...created[0], files: ser.files } }, 201);
       }
 
       // Update document
@@ -999,9 +1052,19 @@ export default async function handler(req, res) {
           return sendJson(res, { error: "Bạn chỉ có thể chỉnh sửa tài liệu do chính mình đăng tải." }, 403);
         }
         const data = await readJsonBody(req);
-        const newFileUrl = data.file_url ? String(data.file_url).trim() : cur.file_url;
-        if (data.file_url && cur.file_url && cur.file_url !== newFileUrl) {
-          await sbDeleteStorageByPublicUrl(cur.file_url);
+        const oldFiles = parseDocFiles(cur);
+        let nextFiles = oldFiles;
+        if (Array.isArray(data.files)) {
+          nextFiles = data.files;
+        } else if (data.file_url) {
+          nextFiles = [{ name: data.file_name || "Tệp đính kèm", url: data.file_url, size: Number(data.file_size || 0) }];
+        }
+        const ser = serializeDocFiles(nextFiles);
+        const keepUrlSet = new Set(ser.files.map((f) => f.url));
+        for (const ofile of oldFiles) {
+          if (ofile.url && !keepUrlSet.has(ofile.url)) {
+            await sbDeleteStorageByPublicUrl(ofile.url);
+          }
         }
         const updated = await sbQuery("documents", `id=eq.${did}`, {
           method: "PATCH",
@@ -1010,17 +1073,17 @@ export default async function handler(req, res) {
             title: String(data.title || cur.title).trim(),
             category: String(data.category || cur.category).trim(),
             school_year: String(data.school_year || cur.school_year).trim(),
-            semester: String(data.semester || cur.semester).trim(),
+            semester: "",
             doc_date: String(data.doc_date || cur.doc_date).trim(),
             summary: data.summary !== undefined ? String(data.summary).trim() : cur.summary,
             content: data.content !== undefined ? String(data.content).trim() : cur.content,
-            file_name: data.file_name ? String(data.file_name).trim() : cur.file_name,
-            file_url: newFileUrl,
-            file_size: data.file_size !== undefined ? Number(data.file_size) : cur.file_size,
+            file_name: ser.file_name,
+            file_url: ser.file_url,
+            file_size: ser.file_size,
           },
         });
         await logAction(user, "Chỉnh sửa tài liệu", updated[0].title);
-        return sendJson(res, { document: updated[0] });
+        return sendJson(res, { document: { ...updated[0], files: ser.files } });
       }
 
       // Admin: Create member (+ auto-create teacher account pwd 12345)
@@ -1286,7 +1349,9 @@ export default async function handler(req, res) {
         if (user.role !== "admin" && cur.uploaded_by !== user.id) {
           return sendJson(res, { error: "Bạn chỉ có quyền xóa tài liệu do chính mình đăng." }, 403);
         }
-        await sbDeleteStorageByPublicUrl(cur.file_url);
+        for (const f of parseDocFiles(cur)) {
+          await sbDeleteStorageByPublicUrl(f.url);
+        }
         await sbQuery("documents", `id=eq.${did}`, { method: "DELETE" });
         await logAction(user, "Xóa tài liệu", cur.title);
         return sendJson(res, { ok: true });
