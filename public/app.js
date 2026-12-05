@@ -781,7 +781,7 @@ function renderMembers() {
       html += `<div class="members-leaders-row">${leaders.map((m) => buildLeaderCardHtml(m)).join("")}</div>`;
     }
     if (leaders.length && regular.length) {
-      html += `<div class="members-section-divider"><span>Đội ngũ Tổ viên</span></div>`;
+      html += `<div class="members-section-divider"><span>Tổ viên</span></div>`;
     }
     if (regular.length) {
       html += buildRosterSheetHtml(regular, false);
