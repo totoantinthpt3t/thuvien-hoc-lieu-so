@@ -138,16 +138,24 @@ async function readJsonBody(req) {
 }
 
 /* -------------------- Supabase REST Client (Zero Dependencies) -------------------- */
+function sbHeaders(extra = {}) {
+  const h = {
+    apikey: SUPABASE_KEY,
+    ...extra,
+  };
+  // New Supabase `sb_secret_...` keys are NOT JWTs and must NOT be sent in `Authorization: Bearer`
+  if (SUPABASE_KEY && !SUPABASE_KEY.startsWith("sb_secret_")) {
+    h.Authorization = `Bearer ${SUPABASE_KEY}`;
+  }
+  return h;
+}
+
 async function sbQuery(table, query = "", { method = "GET", body = null, prefer = null } = {}) {
   if (!SUPABASE_URL || !SUPABASE_KEY) {
     throw new Error("Thiếu cấu hình SUPABASE_URL hoặc SUPABASE_SERVICE_ROLE_KEY trên Vercel.");
   }
   const url = `${SUPABASE_URL}/rest/v1/${table}${query ? `?${query}` : ""}`;
-  const headers = {
-    apikey: SUPABASE_KEY,
-    Authorization: `Bearer ${SUPABASE_KEY}`,
-    "Content-Type": "application/json",
-  };
+  const headers = sbHeaders({ "Content-Type": "application/json" });
   if (prefer) headers.Prefer = prefer;
   const resp = await fetch(url, {
     method,
@@ -179,12 +187,10 @@ async function sbCreateSignedUpload(bucket, objectPath) {
   const url = `${SUPABASE_URL}/storage/v1/object/upload/sign/${bucket}/${objectPath}`;
   const resp = await fetch(url, {
     method: "POST",
-    headers: {
-      apikey: SUPABASE_KEY,
-      Authorization: `Bearer ${SUPABASE_KEY}`,
+    headers: sbHeaders({
       "Content-Type": "application/json",
       "x-upsert": "true",
-    },
+    }),
     body: JSON.stringify({}),
   });
   const data = await resp.json().catch(() => ({}));
@@ -210,11 +216,7 @@ async function sbDeleteStorageByPublicUrl(publicUrl) {
   try {
     await fetch(`${SUPABASE_URL}/storage/v1/object/${bucket}`, {
       method: "DELETE",
-      headers: {
-        apikey: SUPABASE_KEY,
-        Authorization: `Bearer ${SUPABASE_KEY}`,
-        "Content-Type": "application/json",
-      },
+      headers: sbHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify({ prefixes: [objPath] }),
     });
   } catch {
