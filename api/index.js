@@ -220,6 +220,29 @@ async function sbCreateSignedUpload(bucket, objectPath) {
   return { signedUrl, publicUrl, token: data.token || "" };
 }
 
+async function sbListBucketStats(bucket) {
+  try {
+    const resp = await fetch(`${SUPABASE_URL}/storage/v1/object/list/${bucket}`, {
+      method: "POST",
+      headers: sbHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ prefix: "", limit: 1000, offset: 0 }),
+    });
+    const arr = await resp.json().catch(() => []);
+    if (!resp.ok || !Array.isArray(arr)) return { count: 0, bytes: 0 };
+    let count = 0;
+    let bytes = 0;
+    for (const item of arr) {
+      if (item && item.id) {
+        count += 1;
+        bytes += Number((item.metadata && item.metadata.size) || 0);
+      }
+    }
+    return { count, bytes };
+  } catch {
+    return { count: 0, bytes: 0 };
+  }
+}
+
 async function sbDeleteStorageByPublicUrl(publicUrl) {
   if (!publicUrl || !SUPABASE_URL) return;
   const prefix = `${SUPABASE_URL}/storage/v1/object/public/`;
@@ -430,6 +453,44 @@ export default async function handler(req, res) {
         return sendJson(res, { documents: documents || [] });
       }
 
+      if (path === "/api/admin/storage-stats") {
+        const user = await getCurrentUser(req);
+        if (!user || user.role !== "admin") {
+          return sendJson(res, { error: "Chỉ Admin mới có quyền xem thống kê dung lượng." }, 403);
+        }
+        const [avSt, phSt, docSt, members, users, photos, documents, logs] = await Promise.all([
+          sbListBucketStats("avatars"),
+          sbListBucketStats("photos"),
+          sbListBucketStats("docs"),
+          sbQuery("members", "select=id"),
+          sbQuery("users", "select=id"),
+          sbQuery("photos", "select=id,image_url"),
+          sbQuery("documents", "select=id,file_size"),
+          sbQuery("audit_logs", "select=id"),
+        ]);
+        const staticCount = (photos || []).filter((p) => String(p.image_url || "").startsWith("/activity-media/")).length;
+        return sendJson(res, {
+          mode: "cloud",
+          storage_limit_bytes: 1024 * 1024 * 1024,
+          db_limit_bytes: 500 * 1024 * 1024,
+          buckets: {
+            avatars: avSt,
+            photos: phSt,
+            docs: docSt,
+          },
+          total_storage_bytes: avSt.bytes + phSt.bytes + docSt.bytes,
+          static_media: { count: staticCount, bytes: 10244587 },
+          db_bytes: 0,
+          counts: {
+            members: (members || []).length,
+            users: (users || []).length,
+            photos: (photos || []).length,
+            documents: (documents || []).length,
+            logs: (logs || []).length,
+          },
+        });
+      }
+
       if (path === "/api/admin/users") {
         const user = await getCurrentUser(req);
         if (!user || user.role !== "admin") {
@@ -537,9 +598,16 @@ export default async function handler(req, res) {
           const ms = await sbQuery("members", `id=eq.${user.member_id}&limit=1`);
           if (ms && ms.length) {
             const cur = ms[0];
-            const newAvatarUrl = data.avatar_url ? String(data.avatar_url).trim() : cur.avatar_url;
-            if (data.avatar_url && cur.avatar_url && cur.avatar_url !== newAvatarUrl) {
-              await sbDeleteStorageByPublicUrl(cur.avatar_url);
+            const clearAvatar = data.clear_avatar === true || data.clear_avatar === "1" || data.clear_avatar === "true";
+            let newAvatarUrl = cur.avatar_url;
+            if (clearAvatar && !data.avatar_url) {
+              if (cur.avatar_url) await sbDeleteStorageByPublicUrl(cur.avatar_url);
+              newAvatarUrl = "";
+            } else if (data.avatar_url) {
+              newAvatarUrl = String(data.avatar_url).trim();
+              if (cur.avatar_url && cur.avatar_url !== newAvatarUrl) {
+                await sbDeleteStorageByPublicUrl(cur.avatar_url);
+              }
             }
             await sbQuery("members", `id=eq.${user.member_id}`, {
               method: "PATCH",
@@ -934,9 +1002,16 @@ export default async function handler(req, res) {
           : position.toLowerCase().includes("phó")
           ? 2
           : 3;
-        const newAvatarUrl = data.avatar_url ? String(data.avatar_url).trim() : cur.avatar_url;
-        if (data.avatar_url && cur.avatar_url && cur.avatar_url !== newAvatarUrl) {
-          await sbDeleteStorageByPublicUrl(cur.avatar_url);
+        const clearAvatar = data.clear_avatar === true || data.clear_avatar === "1" || data.clear_avatar === "true";
+        let newAvatarUrl = cur.avatar_url;
+        if (clearAvatar && !data.avatar_url) {
+          if (cur.avatar_url) await sbDeleteStorageByPublicUrl(cur.avatar_url);
+          newAvatarUrl = "";
+        } else if (data.avatar_url) {
+          newAvatarUrl = String(data.avatar_url).trim();
+          if (cur.avatar_url && cur.avatar_url !== newAvatarUrl) {
+            await sbDeleteStorageByPublicUrl(cur.avatar_url);
+          }
         }
         const updated = await sbQuery("members", `id=eq.${mid}`, {
           method: "PATCH",
@@ -1047,6 +1122,7 @@ export default async function handler(req, res) {
         const allowed = new Set([
           "department_name", "school_name", "slogan", "address", "phone", "email",
           "intro", "about_page_intro", "hero_desc", "about_quote", "about_photo_url",
+          "hero_photo_ids",
         ]);
         const upserts = [];
         for (const [k, v] of Object.entries(data)) {

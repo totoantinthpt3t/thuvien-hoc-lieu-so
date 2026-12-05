@@ -363,21 +363,21 @@ def init_db():
     # Seed members if empty
     if cur.execute("SELECT COUNT(*) FROM members").fetchone()[0] == 0:
         seed_members = [
-            ("Phạm Thị Lương", "Tổ trưởng chuyên môn", 1, "Toán học", "", "", "", "/uploads/avatars/gv_avatar_2.jpg", "#b45309"),
-            ("Phạm Thị Nga", "Tổ phó chuyên môn", 2, "Tin học", "", "", "", "/uploads/avatars/gv_avatar_3.jpg", "#0284c7"),
-            ("Huỳnh Thị Như Huệ", "Tổ viên", 3, "Toán học", "", "", "", "/uploads/avatars/gv_avatar_5.jpg", "#1d4ed8"),
-            ("Đàm Quốc Bảo Hùng", "Tổ viên", 3, "Toán học", "", "", "", "/uploads/avatars/gv_avatar_1.jpg", "#0c2d57"),
-            ("Nguyễn Thị Thu Huyền", "Tổ viên", 3, "Toán học", "", "", "", "/uploads/avatars/gv_avatar_7.jpg", "#0f766e"),
-            ("Trương Nữ Thu Hương", "Tổ viên", 3, "Toán học", "", "", "", "/uploads/avatars/gv_avatar_8.jpg", "#4338ca"),
-            ("Ngô Thị Hoài Phương", "Tổ viên", 3, "Toán học", "", "", "", "/uploads/avatars/gv_avatar_2.jpg", "#0369a1"),
-            ("Phan Thanh Phương", "Tổ viên", 3, "Toán học", "", "", "", "/uploads/avatars/gv_avatar_3.jpg", "#1e40af"),
-            ("Lê Thị Thuỳ Trang", "Tổ viên", 3, "Toán học", "", "", "", "/uploads/avatars/gv_avatar_5.jpg", "#be123c"),
-            ("Vũ Thanh Tùng", "Tổ viên", 3, "Toán học", "", "", "", "/uploads/avatars/gv_avatar_7.jpg", "#b45309"),
-            ("Phan Thị Tường Vy", "Tổ viên", 3, "Toán học", "", "", "", "/uploads/avatars/gv_avatar_8.jpg", "#0d9488"),
-            ("Lê Viết Hoàng", "Tổ viên", 3, "Toán học", "", "", "", "/uploads/avatars/gv_avatar_9.jpg", "#1d4ed8"),
-            ("Phạm Thị Ngọc Anh", "Tổ viên", 3, "Tin học", "", "", "", "/uploads/avatars/gv_avatar_2.jpg", "#0284c7"),
-            ("Dương Thị Minh Tâm", "Tổ viên", 3, "Tin học", "", "", "", "/uploads/avatars/gv_avatar_3.jpg", "#0f766e"),
-            ("Nguyễn Thị Tuyết Trâm", "Tổ viên", 3, "Tin học", "", "", "", "/uploads/avatars/gv_avatar_5.jpg", "#4338ca"),
+            ("Phạm Thị Lương", "Tổ trưởng chuyên môn", 1, "Toán học", "", "", "", "", "#b45309"),
+            ("Phạm Thị Nga", "Tổ phó chuyên môn", 2, "Tin học", "", "", "", "", "#0284c7"),
+            ("Huỳnh Thị Như Huệ", "Tổ viên", 3, "Toán học", "", "", "", "", "#1d4ed8"),
+            ("Đàm Quốc Bảo Hùng", "Tổ viên", 3, "Toán học", "", "", "", "", "#0c2d57"),
+            ("Nguyễn Thị Thu Huyền", "Tổ viên", 3, "Toán học", "", "", "", "", "#0f766e"),
+            ("Trương Nữ Thu Hương", "Tổ viên", 3, "Toán học", "", "", "", "", "#4338ca"),
+            ("Ngô Thị Hoài Phương", "Tổ viên", 3, "Toán học", "", "", "", "", "#0369a1"),
+            ("Phan Thanh Phương", "Tổ viên", 3, "Toán học", "", "", "", "", "#1e40af"),
+            ("Lê Thị Thuỳ Trang", "Tổ viên", 3, "Toán học", "", "", "", "", "#be123c"),
+            ("Vũ Thanh Tùng", "Tổ viên", 3, "Toán học", "", "", "", "", "#b45309"),
+            ("Phan Thị Tường Vy", "Tổ viên", 3, "Toán học", "", "", "", "", "#0d9488"),
+            ("Lê Viết Hoàng", "Tổ viên", 3, "Toán học", "", "", "", "", "#1d4ed8"),
+            ("Phạm Thị Ngọc Anh", "Tổ viên", 3, "Tin học", "", "", "", "", "#0284c7"),
+            ("Dương Thị Minh Tâm", "Tổ viên", 3, "Tin học", "", "", "", "", "#0f766e"),
+            ("Nguyễn Thị Tuyết Trâm", "Tổ viên", 3, "Tin học", "", "", "", "", "#4338ca"),
         ]
         for row in seed_members:
             cur.execute(
@@ -984,6 +984,50 @@ class AppHandler(BaseHTTPRequestHandler):
             self.send_json({"documents": docs})
             return
 
+        if path == "/api/admin/storage-stats":
+            user = self.get_current_user()
+            if not user or user["role"] != "admin":
+                self.send_json({"error": "Chỉ Admin mới có quyền xem thống kê dung lượng."}, status=403)
+                return
+
+            def dir_stats(d: Path):
+                if not d.exists():
+                    return {"count": 0, "bytes": 0}
+                fs = [p for p in d.rglob("*") if p.is_file()]
+                return {"count": len(fs), "bytes": sum(p.stat().st_size for p in fs)}
+
+            av_st = dir_stats(UPLOAD_AVATARS_DIR)
+            ph_st = dir_stats(UPLOAD_PHOTOS_DIR)
+            doc_st = dir_stats(UPLOAD_DOCS_DIR)
+            static_st = dir_stats(ACTIVITY_DIR)
+            db_bytes = DB_PATH.stat().st_size if DB_PATH.exists() else 0
+
+            conn = get_db()
+            counts = {
+                "members": conn.execute("SELECT COUNT(*) FROM members").fetchone()[0],
+                "users": conn.execute("SELECT COUNT(*) FROM users").fetchone()[0],
+                "photos": conn.execute("SELECT COUNT(*) FROM photos").fetchone()[0],
+                "documents": conn.execute("SELECT COUNT(*) FROM documents").fetchone()[0],
+                "logs": conn.execute("SELECT COUNT(*) FROM audit_logs").fetchone()[0],
+            }
+            conn.close()
+
+            self.send_json({
+                "mode": "local",
+                "storage_limit_bytes": 1024 * 1024 * 1024,
+                "db_limit_bytes": 500 * 1024 * 1024,
+                "buckets": {
+                    "avatars": av_st,
+                    "photos": ph_st,
+                    "docs": doc_st,
+                },
+                "total_storage_bytes": av_st["bytes"] + ph_st["bytes"] + doc_st["bytes"],
+                "static_media": static_st,
+                "db_bytes": db_bytes,
+                "counts": counts,
+            })
+            return
+
         if path == "/api/admin/users":
             user = self.get_current_user()
             if not user or user["role"] != "admin":
@@ -1106,8 +1150,12 @@ class AppHandler(BaseHTTPRequestHandler):
                 existing_m = conn.execute("SELECT * FROM members WHERE id = ?", (user["member_id"],)).fetchone()
                 if existing_m:
                     avatar_url = existing_m["avatar_url"] or ""
+                    clear_avatar = str(fields.get("clear_avatar") or "").strip().lower() in ("1", "true", "yes")
                     avatar_file = first_file(files, "avatar")
-                    if avatar_file:
+                    if clear_avatar and not avatar_file:
+                        safe_unlink_old_avatar(conn, avatar_url, exclude_member_id=user["member_id"])
+                        avatar_url = ""
+                    elif avatar_file:
                         ext = Path(avatar_file["filename"]).suffix.lower()
                         if ext not in ALLOWED_PHOTO_EXT:
                             conn.close()
@@ -1700,8 +1748,12 @@ class AppHandler(BaseHTTPRequestHandler):
             rank = 1 if "trưởng" in position.lower() else (2 if "phó" in position.lower() else 3)
 
             avatar_url = existing["avatar_url"] or ""
+            clear_avatar = str(fields.get("clear_avatar") or "").strip().lower() in ("1", "true", "yes")
             avatar_file = first_file(files, "avatar")
-            if avatar_file:
+            if clear_avatar and not avatar_file:
+                safe_unlink_old_avatar(conn, avatar_url, exclude_member_id=mid)
+                avatar_url = ""
+            elif avatar_file:
                 ext = Path(avatar_file["filename"]).suffix.lower()
                 if ext not in ALLOWED_PHOTO_EXT:
                     conn.close()
@@ -1842,6 +1894,7 @@ class AppHandler(BaseHTTPRequestHandler):
             allowed_keys = {
                 "department_name", "school_name", "slogan", "address", "phone", "email",
                 "intro", "about_page_intro", "hero_desc", "about_quote", "about_photo_url",
+                "hero_photo_ids",
             }
             conn = get_db()
             for k, v in data.items():

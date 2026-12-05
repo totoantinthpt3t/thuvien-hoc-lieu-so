@@ -52,6 +52,10 @@ const state = {
   // Activity Editor state
   edDeleteIds: new Set(),
 
+  // Hero Slider Picker state
+  heroPickIds: [],
+  heroPickFilter: "all",
+
   slideIdx: 0,
   slideTimer: null,
   lightboxList: [],
@@ -303,22 +307,40 @@ function renderSettings() {
   }
 }
 
-/* -------------------- Render: Home Hero Slider -------------------- */
+/* -------------------- Render: Home Hero Slider (Synced with state.photos & Admin selection) -------------------- */
+function getConfiguredHeroPhotoIds() {
+  try {
+    const raw = state.settings.hero_photo_ids;
+    if (!raw) return [];
+    const arr = JSON.parse(raw);
+    return Array.isArray(arr) ? arr.map((x) => Number(x)).filter(Boolean) : [];
+  } catch {
+    return [];
+  }
+}
+
 function renderHeroSlider() {
   const slider = $("#heroSlider");
   const dotsWrap = $("#sliderDots");
   slider.querySelectorAll(".hero-slide").forEach((n) => n.remove());
   dotsWrap.innerHTML = "";
 
-  // Deduplicate by image_url for hero showcase so each slide is distinct
-  const seen = new Set();
-  const featured = [];
-  for (const p of state.photos) {
-    if (!seen.has(p.image_url)) {
-      seen.add(p.image_url);
-      featured.push(p);
+  const configuredIds = getConfiguredHeroPhotoIds();
+  let featured = [];
+  if (configuredIds.length) {
+    const byId = new Map(state.photos.map((p) => [Number(p.id), p]));
+    featured = configuredIds.map((id) => byId.get(id)).filter(Boolean);
+  }
+  if (!featured.length) {
+    // Default: first 8 distinct photos from gallery
+    const seen = new Set();
+    for (const p of state.photos) {
+      if (!seen.has(p.image_url)) {
+        seen.add(p.image_url);
+        featured.push(p);
+      }
+      if (featured.length >= 8) break;
     }
-    if (featured.length >= 8) break;
   }
   if (!featured.length) return;
 
@@ -683,7 +705,9 @@ function openMemberModal(memberId = null) {
   $("#memberForm").reset();
   $("#memberFormError").classList.add("hidden");
   state.croppedBlobs.member = null;
+  $("#memberClearAvatar").value = "0";
   const preview = $("#memberAvatarPreview");
+  const delBtn = $("#memberDeleteAvatarBtn");
 
   if (memberId) {
     const m = state.members.find((x) => x.id === memberId);
@@ -698,9 +722,11 @@ function openMemberModal(memberId = null) {
     $("#memberBio").value = m.bio || "";
     if (m.avatar_url) {
       preview.innerHTML = `<img src="${m.avatar_url}" alt="" />`;
+      delBtn.classList.remove("hidden");
     } else {
       preview.style.background = m.avatar_color || "#0b2c54";
       preview.textContent = getInitials(m.full_name);
+      delBtn.classList.add("hidden");
     }
   } else {
     $("#memberModalTitle").textContent = "Thêm giáo viên mới";
@@ -708,6 +734,7 @@ function openMemberModal(memberId = null) {
     $("#memberIdInput").value = "";
     preview.style.background = "#0b2c54";
     preview.textContent = "GV";
+    delBtn.classList.add("hidden");
   }
 
   openModal("memberModal");
@@ -1155,6 +1182,7 @@ function renderAuthUI() {
     $("#navAdminLink").classList.add("hidden");
 
     $("#openHomeEditorBtn").classList.add("hidden");
+    $("#openHeroSliderEditorBtn").classList.add("hidden");
     $("#openHomeAboutEditorBtn").classList.add("hidden");
     $("#homeOpenActivityEditorBtn").classList.add("hidden");
     $("#openAboutIntroEditorBtn").classList.add("hidden");
@@ -1184,6 +1212,7 @@ function renderAuthUI() {
   pill.textContent = roleLabel(u.role);
   pill.className = `account-dd-role-pill role-${u.role}`;
   $("#ddAdminBtn").classList.toggle("hidden", !isAdmin);
+  $("#ddStorageBtn").classList.toggle("hidden", !isAdmin);
   $("#ddProfileBtn").classList.toggle("hidden", u.role === "guest");
 
   // Point 4: Header Pencil↔Eye toggle ONLY shown on Tab Trang chủ for Admin!
@@ -1207,6 +1236,7 @@ function renderAuthUI() {
 
   // Tab 1 (Trang chủ): icon-only pencil buttons visible when Admin toggled Edit Mode
   $("#openHomeEditorBtn").classList.toggle("hidden", !homeEditActive);
+  $("#openHeroSliderEditorBtn").classList.toggle("hidden", !homeEditActive);
   $("#openHomeAboutEditorBtn").classList.toggle("hidden", !homeEditActive);
   $("#homeOpenActivityEditorBtn").classList.toggle("hidden", !homeEditActive);
 
@@ -1255,6 +1285,179 @@ function openHomeEditorModal() {
   openModal("homeEditorModal");
 }
 
+/* -------------------- Hero Slider Photo Picker & Storage Manager (Admin) -------------------- */
+function openHeroSliderEditorModal() {
+  const configured = getConfiguredHeroPhotoIds();
+  if (configured.length) {
+    state.heroPickIds = [...configured];
+  } else {
+    const seen = new Set();
+    state.heroPickIds = [];
+    for (const p of state.photos) {
+      if (!seen.has(p.image_url)) {
+        seen.add(p.image_url);
+        state.heroPickIds.push(Number(p.id));
+      }
+      if (state.heroPickIds.length >= 8) break;
+    }
+  }
+  state.heroPickFilter = "all";
+  renderHeroPickModal();
+  openModal("heroSliderEditorModal");
+}
+
+function renderHeroPickModal() {
+  const pillsWrap = $("#heroPickCatPills");
+  const cats = ["all", ...state.activities.map((a) => a.name)];
+  pillsWrap.innerHTML = cats
+    .map(
+      (c) =>
+        `<button type="button" class="pill-btn ${state.heroPickFilter === c ? "active" : ""}" data-hp-cat="${escapeHtml(c)}">${c === "all" ? "Tất cả" : escapeHtml(c)}</button>`
+    )
+    .join("");
+  pillsWrap.querySelectorAll("[data-hp-cat]").forEach((b) => {
+    b.addEventListener("click", () => {
+      state.heroPickFilter = b.dataset.hpCat;
+      renderHeroPickModal();
+    });
+  });
+
+  const list =
+    state.heroPickFilter === "all"
+      ? state.photos
+      : state.photos.filter((p) => p.category === state.heroPickFilter);
+
+  const selectedSet = new Set(state.heroPickIds);
+  const grid = $("#heroPickGrid");
+  if (!list.length) {
+    grid.innerHTML = `<div style="grid-column:1/-1; text-align:center; padding:24px; color:var(--text-muted);">Chưa có ảnh trong mục này.</div>`;
+    return;
+  }
+  grid.innerHTML = list
+    .map((p) => {
+      const sel = selectedSet.has(Number(p.id));
+      return `
+        <div class="hero-pick-item ${sel ? "selected" : ""}" data-hp-id="${p.id}">
+          <div class="hero-pick-thumb">
+            <img src="${p.image_url}" alt="${escapeHtml(p.title)}" loading="lazy" />
+            <div class="hero-pick-check">${sel ? "✓" : ""}</div>
+          </div>
+          <div class="hero-pick-meta">
+            <div class="hero-pick-cat">${escapeHtml(p.category)} • ${escapeHtml(p.school_year || "")}</div>
+            <div class="hero-pick-title">${escapeHtml(p.title)}</div>
+          </div>
+        </div>
+      `;
+    })
+    .join("");
+
+  grid.querySelectorAll("[data-hp-id]").forEach((card) => {
+    card.addEventListener("click", () => {
+      const id = Number(card.dataset.hpId);
+      const idx = state.heroPickIds.indexOf(id);
+      if (idx >= 0) state.heroPickIds.splice(idx, 1);
+      else state.heroPickIds.push(id);
+      renderHeroPickModal();
+    });
+  });
+}
+
+function formatBytesVN(bytes) {
+  const b = Number(bytes || 0);
+  if (b < 1024) return `${b} B`;
+  if (b < 1024 * 1024) return `${(b / 1024).toFixed(1)} KB`;
+  if (b < 1024 * 1024 * 1024) return `${(b / (1024 * 1024)).toFixed(2)} MB`;
+  return `${(b / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+async function openStorageStatsModal() {
+  $("#accountDropdown").classList.remove("open");
+  $("#storageStatsBody").innerHTML = `<div style="text-align:center; padding:28px; color:var(--text-muted);">Đang tải số liệu dung lượng...</div>`;
+  openModal("storageStatsModal");
+  await loadStorageStats();
+}
+
+async function loadStorageStats() {
+  const body = $("#storageStatsBody");
+  try {
+    const st = await apiFetch("/api/admin/storage-stats");
+    const used = st.total_storage_bytes || 0;
+    const limit = st.storage_limit_bytes || 1024 * 1024 * 1024;
+    const pct = Math.min(100, (used / limit) * 100);
+    const barCls = pct >= 85 ? "danger" : pct >= 65 ? "warn" : "";
+    const isCloud = st.mode === "cloud";
+
+    body.innerHTML = `
+      <div class="storage-card">
+        <div style="display:flex; justify-content:space-between; align-items:baseline; gap:10px; flex-wrap:wrap;">
+          <strong style="color:var(--navy-950); font-size:0.95rem;">
+            ${isCloud ? "Kho tệp Đám mây (Supabase Storage – Gói Free)" : "Kho tệp Tải lên (Local Test)"}
+          </strong>
+          <span style="font-size:0.86rem; font-weight:800; color:var(--navy-900);">
+            ${formatBytesVN(used)} / 1.024 MB (${pct.toFixed(2)}%)
+          </span>
+        </div>
+        <div class="storage-bar-track">
+          <div class="storage-bar-fill ${barCls}" style="width:${Math.max(pct, used > 0 ? 1.5 : 0)}%;"></div>
+        </div>
+        <div style="font-size:0.78rem; color:var(--text-muted);">
+          Ảnh đại diện &amp; ảnh hoạt động mới tự động nén sang WebP trước khi lưu. Tài liệu hỗ trợ tối đa 50 MB/tệp.
+        </div>
+        <div class="storage-buckets-grid">
+          <div class="storage-mini-box">
+            <div class="storage-mini-label">Ảnh đại diện GV</div>
+            <div class="storage-mini-val">${formatBytesVN(st.buckets?.avatars?.bytes)}</div>
+            <div class="storage-mini-sub">${st.buckets?.avatars?.count || 0} tệp</div>
+          </div>
+          <div class="storage-mini-box">
+            <div class="storage-mini-label">Ảnh hoạt động mới</div>
+            <div class="storage-mini-val">${formatBytesVN(st.buckets?.photos?.bytes)}</div>
+            <div class="storage-mini-sub">${st.buckets?.photos?.count || 0} tệp</div>
+          </div>
+          <div class="storage-mini-box">
+            <div class="storage-mini-label">Tài liệu tổ</div>
+            <div class="storage-mini-val">${formatBytesVN(st.buckets?.docs?.bytes)}</div>
+            <div class="storage-mini-sub">${st.buckets?.docs?.count || 0} tệp</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="storage-card">
+        <div style="display:flex; justify-content:space-between; align-items:baseline; gap:10px; flex-wrap:wrap;">
+          <strong style="color:var(--navy-950); font-size:0.92rem;">
+            ${isCloud ? "Cơ sở dữ liệu đám mây (Supabase PostgreSQL – 500 MB)" : "Cơ sở dữ liệu cục bộ (SQLite)"}
+          </strong>
+          <span style="font-size:0.82rem; font-weight:700; color:var(--emerald-600);">
+            ${st.db_bytes ? formatBytesVN(st.db_bytes) : "Rất nhẹ (< 1 MB)"}
+          </span>
+        </div>
+        <div class="storage-db-grid">
+          <div class="storage-mini-box"><div class="storage-mini-label">Giáo viên</div><div class="storage-mini-val">${st.counts?.members || 0}</div></div>
+          <div class="storage-mini-box"><div class="storage-mini-label">Tài khoản</div><div class="storage-mini-val">${st.counts?.users || 0}</div></div>
+          <div class="storage-mini-box"><div class="storage-mini-label">Ảnh HĐ</div><div class="storage-mini-val">${st.counts?.photos || 0}</div></div>
+          <div class="storage-mini-box"><div class="storage-mini-label">Tài liệu</div><div class="storage-mini-val">${st.counts?.documents || 0}</div></div>
+          <div class="storage-mini-box"><div class="storage-mini-label">Nhật ký</div><div class="storage-mini-val">${st.counts?.logs || 0}</div></div>
+        </div>
+      </div>
+
+      <div class="storage-card" style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;">
+        <div>
+          <strong style="color:var(--navy-950); font-size:0.9rem;">Ảnh tĩnh gắn trong mã nguồn (Vercel CDN)</strong>
+          <div style="font-size:0.78rem; color:var(--text-muted); margin-top:2px;">
+            Các ảnh WebP lưu sẵn trong code chạy trực tiếp qua CDN Vercel, không trừ vào hạn mức 1 GB Supabase.
+          </div>
+        </div>
+        <div style="text-align:right; flex-shrink:0;">
+          <div style="font-weight:800; color:var(--navy-900);">${formatBytesVN(st.static_media?.bytes)}</div>
+          <div style="font-size:0.76rem; color:var(--text-secondary);">${st.static_media?.count || 0} ảnh WebP</div>
+        </div>
+      </div>
+    `;
+  } catch (err) {
+    body.innerHTML = `<div class="form-error">${escapeHtml(err.message)}</div>`;
+  }
+}
+
 /* -------------------- Profile & Password Modals (Item 8!) -------------------- */
 function openProfileModal() {
   const u = state.user;
@@ -1262,6 +1465,7 @@ function openProfileModal() {
   $("#profileForm").reset();
   $("#profileError").classList.add("hidden");
   state.croppedBlobs.profile = null;
+  $("#profileClearAvatar").value = "0";
   $("#profileUsername").value = u.username || "";
   $("#profileFullName").value = u.full_name || "";
   $("#profileEmail").value = u.email || "";
@@ -1276,10 +1480,13 @@ function openProfileModal() {
     $("#profileQualification").value = u.qualification || "";
     $("#profileBio").value = u.bio || "";
     const prev = $("#profileAvatarPreview");
+    const delBtn = $("#profileDeleteAvatarBtn");
     if (u.avatar_url) {
       prev.innerHTML = `<img src="${u.avatar_url}" alt="" />`;
+      delBtn.classList.remove("hidden");
     } else {
       prev.textContent = getInitials(u.full_name);
+      delBtn.classList.add("hidden");
     }
   }
 
@@ -1940,6 +2147,10 @@ function applyCroppedAvatar() {
     state.croppedBlobs[`${c.target}Ext`] = ext;
     const prevEl = c.target === "member" ? $("#memberAvatarPreview") : $("#profileAvatarPreview");
     if (prevEl) prevEl.innerHTML = `<img src="${URL.createObjectURL(blob)}" alt="Avatar" />`;
+    const clearEl = c.target === "member" ? $("#memberClearAvatar") : $("#profileClearAvatar");
+    if (clearEl) clearEl.value = "0";
+    const delBtn = c.target === "member" ? $("#memberDeleteAvatarBtn") : $("#profileDeleteAvatarBtn");
+    if (delBtn) delBtn.classList.remove("hidden");
     closeModal("avatarCropModal");
   };
 
@@ -2051,6 +2262,69 @@ function bindEvents() {
     openModal("passwordModal");
   });
   $("#ddAdminBtn").addEventListener("click", () => navigateTo("quan-tri"));
+  $("#ddStorageBtn").addEventListener("click", openStorageStatsModal);
+  $("#refreshStorageStatsBtn").addEventListener("click", loadStorageStats);
+
+  // Hero Slider Photo Picker events
+  $("#openHeroSliderEditorBtn").addEventListener("click", openHeroSliderEditorModal);
+  $("#heroSliderOpenActEditorBtn").addEventListener("click", () => {
+    closeModal("heroSliderEditorModal");
+    openActivityEditor();
+  });
+  $("#heroSliderResetBtn").addEventListener("click", async () => {
+    try {
+      const res = await apiFetch("/api/admin/settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ hero_photo_ids: "" }),
+      });
+      state.settings = res.settings;
+      renderHeroSlider();
+      closeModal("heroSliderEditorModal");
+      showToast("Đã đặt lại ảnh nổi bật đầu trang theo mặc định!", "success");
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  });
+  $("#heroSliderSaveBtn").addEventListener("click", async () => {
+    if (!state.heroPickIds.length) {
+      showToast("Vui lòng chọn ít nhất 1 ảnh (hoặc bấm Mặc định tự động).", "error");
+      return;
+    }
+    try {
+      const res = await apiFetch("/api/admin/settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ hero_photo_ids: JSON.stringify(state.heroPickIds) }),
+      });
+      state.settings = res.settings;
+      renderHeroSlider();
+      closeModal("heroSliderEditorModal");
+      showToast(`Đã lưu ${state.heroPickIds.length} ảnh nổi bật ở đầu Trang chủ!`, "success");
+    } catch (err) {
+      showToast(err.message, "error");
+    }
+  });
+
+  // Delete Avatar buttons (Member modal + Personal Profile modal)
+  $("#memberDeleteAvatarBtn").addEventListener("click", () => {
+    $("#memberClearAvatar").value = "1";
+    state.croppedBlobs.member = null;
+    $("#memberAvatarInput").value = "";
+    const prev = $("#memberAvatarPreview");
+    prev.style.background = "#0b2c54";
+    prev.textContent = getInitials($("#memberFullName").value || "GV");
+    $("#memberDeleteAvatarBtn").classList.add("hidden");
+  });
+  $("#profileDeleteAvatarBtn").addEventListener("click", () => {
+    $("#profileClearAvatar").value = "1";
+    state.croppedBlobs.profile = null;
+    $("#profileAvatarInput").value = "";
+    const prev = $("#profileAvatarPreview");
+    prev.style.background = "#0b2c54";
+    prev.textContent = getInitials($("#profileFullName").value || "GV");
+    $("#profileDeleteAvatarBtn").classList.add("hidden");
+  });
 
   // Pencil <-> Eye Edit Mode Toggle (Default is always Display Mode)
   $("#editModeToggleBtn").addEventListener("click", () => {
@@ -2363,6 +2637,7 @@ function bindEvents() {
           qualification: $("#profileQualification").value.trim(),
           email: $("#profileEmail").value.trim(),
           bio: $("#profileBio").value.trim(),
+          clear_avatar: $("#profileClearAvatar").value === "1",
         };
         const rawAvatar = state.croppedBlobs.profile || ($("#profileAvatarInput").files && $("#profileAvatarInput").files[0]);
         if (rawAvatar) {
@@ -2438,6 +2713,7 @@ function bindEvents() {
           subject: $("#memberSubject").value.trim(),
           qualification: $("#memberQualification").value.trim(),
           bio: $("#memberBio").value.trim(),
+          clear_avatar: $("#memberClearAvatar").value === "1",
         };
         const rawAvatar = state.croppedBlobs.member || ($("#memberAvatarInput").files && $("#memberAvatarInput").files[0]);
         if (rawAvatar) {

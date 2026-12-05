@@ -112,6 +112,10 @@ ALTER TABLE public.photos ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.documents ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.audit_logs ENABLE ROW LEVEL SECURITY;
 
+GRANT USAGE ON SCHEMA public TO service_role;
+GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA public TO service_role;
+GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public TO service_role;
+
 -- 3. SUPABASE STORAGE BUCKETS (avatars, photos, docs)
 INSERT INTO storage.buckets (id, name, public) VALUES ('avatars', 'avatars', true) ON CONFLICT (id) DO NOTHING;
 INSERT INTO storage.buckets (id, name, public) VALUES ('photos', 'photos', true) ON CONFLICT (id) DO NOTHING;
@@ -144,21 +148,21 @@ INSERT INTO public.doc_folders(name, sort_order) VALUES ('Kế hoạch & Hồ s�
 INSERT INTO public.doc_folders(name, sort_order) VALUES ('Nội dung GDĐP', 4) ON CONFLICT (name) DO NOTHING;
 
 -- 7. SEED 15 REAL TEACHERS
-INSERT INTO public.members(id, full_name, position, role_rank, subject, qualification, bio, email, avatar_url, avatar_color) VALUES (1, 'Phạm Thị Lương', 'Tổ trưởng chuyên môn', 1, 'Toán học', '', '', '', '/uploads/avatars/gv_avatar_2.jpg', '#b45309') ON CONFLICT (id) DO NOTHING;
-INSERT INTO public.members(id, full_name, position, role_rank, subject, qualification, bio, email, avatar_url, avatar_color) VALUES (2, 'Phạm Thị Nga', 'Tổ phó chuyên môn', 2, 'Tin học', '', '', '', '/uploads/avatars/gv_avatar_3.jpg', '#0284c7') ON CONFLICT (id) DO NOTHING;
-INSERT INTO public.members(id, full_name, position, role_rank, subject, qualification, bio, email, avatar_url, avatar_color) VALUES (3, 'Huỳnh Thị Như Huệ', 'Tổ viên', 3, 'Toán học', '', '', '', '/uploads/avatars/gv_avatar_5.jpg', '#1d4ed8') ON CONFLICT (id) DO NOTHING;
-INSERT INTO public.members(id, full_name, position, role_rank, subject, qualification, bio, email, avatar_url, avatar_color) VALUES (4, 'Đàm Quốc Bảo Hùng', 'Tổ viên', 3, 'Toán học', '', '', '', '/uploads/avatars/gv_avatar_1.jpg', '#0c2d57') ON CONFLICT (id) DO NOTHING;
-INSERT INTO public.members(id, full_name, position, role_rank, subject, qualification, bio, email, avatar_url, avatar_color) VALUES (5, 'Nguyễn Thị Thu Huyền', 'Tổ viên', 3, 'Toán học', '', '', '', '/uploads/avatars/gv_avatar_7.jpg', '#0f766e') ON CONFLICT (id) DO NOTHING;
-INSERT INTO public.members(id, full_name, position, role_rank, subject, qualification, bio, email, avatar_url, avatar_color) VALUES (6, 'Trương Nữ Thu Hương', 'Tổ viên', 3, 'Toán học', '', '', '', '/uploads/avatars/gv_avatar_8.jpg', '#4338ca') ON CONFLICT (id) DO NOTHING;
-INSERT INTO public.members(id, full_name, position, role_rank, subject, qualification, bio, email, avatar_url, avatar_color) VALUES (7, 'Ngô Thị Hoài Phương', 'Tổ viên', 3, 'Toán học', '', '', '', '/uploads/avatars/gv_avatar_2.jpg', '#0369a1') ON CONFLICT (id) DO NOTHING;
-INSERT INTO public.members(id, full_name, position, role_rank, subject, qualification, bio, email, avatar_url, avatar_color) VALUES (8, 'Phan Thanh Phương', 'Tổ viên', 3, 'Toán học', '', '', '', '/uploads/avatars/gv_avatar_3.jpg', '#1e40af') ON CONFLICT (id) DO NOTHING;
-INSERT INTO public.members(id, full_name, position, role_rank, subject, qualification, bio, email, avatar_url, avatar_color) VALUES (9, 'Lê Thị Thuỳ Trang', 'Tổ viên', 3, 'Toán học', '', '', '', '/uploads/avatars/gv_avatar_5.jpg', '#be123c') ON CONFLICT (id) DO NOTHING;
-INSERT INTO public.members(id, full_name, position, role_rank, subject, qualification, bio, email, avatar_url, avatar_color) VALUES (10, 'Vũ Thanh Tùng', 'Tổ viên', 3, 'Toán học', '', '', '', '/uploads/avatars/gv_avatar_7.jpg', '#b45309') ON CONFLICT (id) DO NOTHING;
-INSERT INTO public.members(id, full_name, position, role_rank, subject, qualification, bio, email, avatar_url, avatar_color) VALUES (11, 'Phan Thị Tường Vy', 'Tổ viên', 3, 'Toán học', '', '', '', '/uploads/avatars/gv_avatar_8.jpg', '#0d9488') ON CONFLICT (id) DO NOTHING;
-INSERT INTO public.members(id, full_name, position, role_rank, subject, qualification, bio, email, avatar_url, avatar_color) VALUES (12, 'Lê Viết Hoàng', 'Tổ viên', 3, 'Toán học', '', '', '', '/uploads/avatars/gv_avatar_9.jpg', '#1d4ed8') ON CONFLICT (id) DO NOTHING;
-INSERT INTO public.members(id, full_name, position, role_rank, subject, qualification, bio, email, avatar_url, avatar_color) VALUES (13, 'Phạm Thị Ngọc Anh', 'Tổ viên', 3, 'Tin học', '', '', '', '/uploads/avatars/gv_avatar_2.jpg', '#0284c7') ON CONFLICT (id) DO NOTHING;
-INSERT INTO public.members(id, full_name, position, role_rank, subject, qualification, bio, email, avatar_url, avatar_color) VALUES (14, 'Dương Thị Minh Tâm', 'Tổ viên', 3, 'Tin học', '', '', '', '/uploads/avatars/gv_avatar_3.jpg', '#0f766e') ON CONFLICT (id) DO NOTHING;
-INSERT INTO public.members(id, full_name, position, role_rank, subject, qualification, bio, email, avatar_url, avatar_color) VALUES (15, 'Nguyễn Thị Tuyết Trâm', 'Tổ viên', 3, 'Tin học', '', '', '', '/uploads/avatars/gv_avatar_5.jpg', '#4338ca') ON CONFLICT (id) DO NOTHING;
+INSERT INTO public.members(id, full_name, position, role_rank, subject, qualification, bio, email, avatar_url, avatar_color) VALUES (1, 'Phạm Thị Lương', 'Tổ trưởng chuyên môn', 1, 'Toán học', '', '', '', '', '#b45309') ON CONFLICT (id) DO NOTHING;
+INSERT INTO public.members(id, full_name, position, role_rank, subject, qualification, bio, email, avatar_url, avatar_color) VALUES (2, 'Phạm Thị Nga', 'Tổ phó chuyên môn', 2, 'Tin học', '', '', '', '', '#0284c7') ON CONFLICT (id) DO NOTHING;
+INSERT INTO public.members(id, full_name, position, role_rank, subject, qualification, bio, email, avatar_url, avatar_color) VALUES (3, 'Huỳnh Thị Như Huệ', 'Tổ viên', 3, 'Toán học', '', '', '', '', '#1d4ed8') ON CONFLICT (id) DO NOTHING;
+INSERT INTO public.members(id, full_name, position, role_rank, subject, qualification, bio, email, avatar_url, avatar_color) VALUES (4, 'Đàm Quốc Bảo Hùng', 'Tổ viên', 3, 'Toán học', '', '', '', '', '#0c2d57') ON CONFLICT (id) DO NOTHING;
+INSERT INTO public.members(id, full_name, position, role_rank, subject, qualification, bio, email, avatar_url, avatar_color) VALUES (5, 'Nguyễn Thị Thu Huyền', 'Tổ viên', 3, 'Toán học', '', '', '', '', '#0f766e') ON CONFLICT (id) DO NOTHING;
+INSERT INTO public.members(id, full_name, position, role_rank, subject, qualification, bio, email, avatar_url, avatar_color) VALUES (6, 'Trương Nữ Thu Hương', 'Tổ viên', 3, 'Toán học', '', '', '', '', '#4338ca') ON CONFLICT (id) DO NOTHING;
+INSERT INTO public.members(id, full_name, position, role_rank, subject, qualification, bio, email, avatar_url, avatar_color) VALUES (7, 'Ngô Thị Hoài Phương', 'Tổ viên', 3, 'Toán học', '', '', '', '', '#0369a1') ON CONFLICT (id) DO NOTHING;
+INSERT INTO public.members(id, full_name, position, role_rank, subject, qualification, bio, email, avatar_url, avatar_color) VALUES (8, 'Phan Thanh Phương', 'Tổ viên', 3, 'Toán học', '', '', '', '', '#1e40af') ON CONFLICT (id) DO NOTHING;
+INSERT INTO public.members(id, full_name, position, role_rank, subject, qualification, bio, email, avatar_url, avatar_color) VALUES (9, 'Lê Thị Thuỳ Trang', 'Tổ viên', 3, 'Toán học', '', '', '', '', '#be123c') ON CONFLICT (id) DO NOTHING;
+INSERT INTO public.members(id, full_name, position, role_rank, subject, qualification, bio, email, avatar_url, avatar_color) VALUES (10, 'Vũ Thanh Tùng', 'Tổ viên', 3, 'Toán học', '', '', '', '', '#b45309') ON CONFLICT (id) DO NOTHING;
+INSERT INTO public.members(id, full_name, position, role_rank, subject, qualification, bio, email, avatar_url, avatar_color) VALUES (11, 'Phan Thị Tường Vy', 'Tổ viên', 3, 'Toán học', '', '', '', '', '#0d9488') ON CONFLICT (id) DO NOTHING;
+INSERT INTO public.members(id, full_name, position, role_rank, subject, qualification, bio, email, avatar_url, avatar_color) VALUES (12, 'Lê Viết Hoàng', 'Tổ viên', 3, 'Toán học', '', '', '', '', '#1d4ed8') ON CONFLICT (id) DO NOTHING;
+INSERT INTO public.members(id, full_name, position, role_rank, subject, qualification, bio, email, avatar_url, avatar_color) VALUES (13, 'Phạm Thị Ngọc Anh', 'Tổ viên', 3, 'Tin học', '', '', '', '', '#0284c7') ON CONFLICT (id) DO NOTHING;
+INSERT INTO public.members(id, full_name, position, role_rank, subject, qualification, bio, email, avatar_url, avatar_color) VALUES (14, 'Dương Thị Minh Tâm', 'Tổ viên', 3, 'Tin học', '', '', '', '', '#0f766e') ON CONFLICT (id) DO NOTHING;
+INSERT INTO public.members(id, full_name, position, role_rank, subject, qualification, bio, email, avatar_url, avatar_color) VALUES (15, 'Nguyễn Thị Tuyết Trâm', 'Tổ viên', 3, 'Tin học', '', '', '', '', '#4338ca') ON CONFLICT (id) DO NOTHING;
 SELECT setval(pg_get_serial_sequence('public.members', 'id'), COALESCE((SELECT MAX(id) FROM public.members), 1));
 
 -- 8. SEED ACCOUNTS (admin / admin123, khach / khach123, 15 GV / 12345)
