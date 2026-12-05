@@ -464,12 +464,9 @@ function renderHomeCategoryStrips() {
   const container = $("#homeCategoryStrips");
   const showAdminEdit = isHomeEditMode();
 
-  const ordered = [...state.activities].sort((a, b) => {
-    const hasA = state.photos.some((p) => p.category === a.name) ? 0 : 1;
-    const hasB = state.photos.some((p) => p.category === b.name) ? 0 : 1;
-    if (hasA !== hasB) return hasA - hasB;
-    return (a.sort_order || 10) - (b.sort_order || 10);
-  });
+  const ordered = [...state.activities].sort(
+    (a, b) => (a.sort_order || 10) - (b.sort_order || 10) || a.id - b.id
+  );
 
   container.innerHTML = ordered
     .map((act, sIdx) => {
@@ -941,15 +938,18 @@ function renderGallery() {
                 <div class="lesson-photos-grid">
                   ${tPhotos
                     .map(
-                      (p, pIdx) => `
+                      (p, pIdx) => {
+                        const subText = (p.description || "").trim();
+                        return `
                       <div class="album-photo-tile" data-lb-scope="${escapeHtml(scopeKey)}" data-lb-idx="${pIdx}">
                         <img src="${p.image_url}" alt="${escapeHtml(p.title)}" loading="lazy" />
                         <div class="album-tile-overlay">
                           <div class="album-tile-title">${escapeHtml(p.title)}</div>
-                          <div class="album-tile-sub">${escapeHtml(p.description || "")}</div>
+                          ${subText ? `<div class="album-tile-sub">${escapeHtml(subText)}</div>` : ""}
                         </div>
                       </div>
-                    `
+                    `;
+                      }
                     )
                     .join("")}
                 </div>
@@ -982,19 +982,20 @@ function renderGallery() {
         const yearDate = formatDateVN(photosInYear.find((p) => p.event_date)?.event_date);
 
         const rowsHtml = regularPhotos
-          .map(
-            (p, idx) => `
+          .map((p, idx) => {
+            const descText = (p.description || "").trim();
+            return `
             <article class="zigzag-row ${idx % 2 === 1 ? "reverse" : ""}">
               <div class="zigzag-media" data-lb-scope="${escapeHtml(scopeKey)}" data-lb-idx="${idx}">
                 <img src="${p.image_url}" alt="${escapeHtml(p.title)}" loading="lazy" />
               </div>
               <div class="zigzag-content">
                 <h3 class="zigzag-title">${escapeHtml(p.title)}</h3>
-                <p class="zigzag-desc">${escapeHtml(p.description || "Khoảnh khắc ý nghĩa được lưu giữ trong hoạt động của tập thể tổ.")}</p>
+                ${descText ? `<p class="zigzag-desc">${escapeHtml(descText)}</p>` : ""}
               </div>
             </article>
-          `
-          )
+          `;
+          })
           .join("");
 
         const bottomPairHtml = bottomRowPhotos.length
@@ -1038,9 +1039,16 @@ function renderGallery() {
       });
       lbRegistry.set(scopeKey, uniqueYearPhotos);
 
+      const actLayoutMap = new Map(state.activities.map((a) => [a.name, a.layout_type]));
       const cardsHtml = uniqueYearPhotos
-        .map(
-          (p, idx) => `
+        .map((p, idx) => {
+          const descText = (p.description || "").trim();
+          const isLessonCat = actLayoutMap.get(p.category) === "lesson_group";
+          const teacherRight =
+            isLessonCat && p.teacher_group && p.teacher_group !== "__bottom_row__"
+              ? p.teacher_group
+              : "";
+          return `
           <article class="photo-card">
             <div class="photo-thumb-wrap" data-lb-scope="${escapeHtml(scopeKey)}" data-lb-idx="${idx}">
               <img src="${p.image_url}" alt="${escapeHtml(p.title)}" loading="lazy" />
@@ -1048,15 +1056,15 @@ function renderGallery() {
             </div>
             <div class="photo-body">
               <h3 class="photo-title">${escapeHtml(p.title)}</h3>
-              <p class="photo-desc">${escapeHtml(p.description || "Hình ảnh hoạt động tiêu biểu của tổ.")}</p>
+              ${descText ? `<p class="photo-desc">${escapeHtml(descText)}</p>` : ""}
               <div class="photo-foot">
                 <span>${formatDateVN(p.event_date) || year}</span>
-                <span>${escapeHtml((p.teacher_group && p.teacher_group !== "__bottom_row__" ? p.teacher_group : "") || p.uploaded_by_name || "")}</span>
+                ${teacherRight ? `<span>${escapeHtml(teacherRight)}</span>` : ""}
               </div>
             </div>
           </article>
-        `
-        )
+        `;
+        })
         .join("");
 
       return `
@@ -1214,26 +1222,29 @@ function renderEditorPhotosList() {
       });
     });
   } else {
-    list.innerHTML = items
-      .map((p) => {
-        const marked = state.edDeleteIds.has(p.id);
-        return `
+    const sharedDateVal = (items.find((p) => p.event_date)?.event_date) || "";
+    const sharedDateBar = `
+      <div class="ed-shared-date-bar">
+        <label for="edSharedActivityDate">Ngày diễn ra chung (áp dụng cho toàn bộ ảnh của hoạt động này trong năm học)</label>
+        <input id="edSharedActivityDate" type="date" value="${escapeHtml(sharedDateVal)}" />
+      </div>
+    `;
+    list.innerHTML =
+      sharedDateBar +
+      items
+        .map((p) => {
+          const marked = state.edDeleteIds.has(p.id);
+          return `
           <div class="editor-photo-row ${marked ? "marked-delete" : ""}" data-ed-photo-id="${p.id}">
             <img class="editor-photo-thumb" src="${p.image_url}" alt="" loading="lazy" />
             <div class="form-grid" style="gap:8px;">
-              <div class="form-row-2" style="gap:8px;">
-                <div class="field">
-                  <label style="font-size:0.75rem; margin-bottom:3px;">Tiêu đề</label>
-                  <input class="ed-p-title" value="${escapeHtml(p.title)}" />
-                </div>
-                <div class="field">
-                  <label style="font-size:0.75rem; margin-bottom:3px;">Ngày</label>
-                  <input class="ed-p-date" type="date" value="${escapeHtml(p.event_date || "")}" />
-                </div>
+              <div class="field">
+                <label style="font-size:0.75rem; margin-bottom:3px;">Tiêu đề ảnh</label>
+                <input class="ed-p-title" value="${escapeHtml(p.title)}" />
               </div>
               <div class="field">
-                <label style="font-size:0.75rem; margin-bottom:3px;">Nội dung mô tả (hiển thị cạnh ảnh)</label>
-                <textarea class="ed-p-desc" rows="2">${escapeHtml(p.description || "")}</textarea>
+                <label style="font-size:0.75rem; margin-bottom:3px;">Nội dung chú thích (có thể bỏ trống)</label>
+                <textarea class="ed-p-desc" rows="2" placeholder="Để trống nếu không cần chú thích...">${escapeHtml(p.description || "")}</textarea>
               </div>
             </div>
             <button type="button" class="tbl-icon-btn danger" data-ed-toggle-del="${p.id}" title="${marked ? "Hoàn tác xóa" : "Xóa ảnh này"}">
@@ -1241,8 +1252,8 @@ function renderEditorPhotosList() {
             </button>
           </div>
         `;
-      })
-      .join("");
+        })
+        .join("");
   }
 
   list.querySelectorAll("[data-ed-toggle-del]").forEach((btn) => {
@@ -1258,10 +1269,15 @@ function renderEditorPhotosList() {
 function renderEditorActivitiesManage() {
   if (!isAdminUser()) return;
   const wrap = $("#edActivitiesManageList");
+  const total = state.activities.length;
   wrap.innerHTML = state.activities
     .map(
-      (a) => `
+      (a, idx) => `
       <div class="activity-manage-row" data-act-row="${a.id}">
+        <div class="reorder-btns">
+          <button type="button" class="reorder-btn" data-move-act="${idx}" data-dir="-1" ${idx === 0 ? "disabled" : ""} title="Đưa lên trước">▲</button>
+          <button type="button" class="reorder-btn" data-move-act="${idx}" data-dir="1" ${idx === total - 1 ? "disabled" : ""} title="Đưa xuống sau">▼</button>
+        </div>
         <div style="flex:1; display:grid; grid-template-columns:1fr 1fr; gap:8px;">
           <input class="act-edit-name" value="${escapeHtml(a.name)}" placeholder="Tên hoạt động" style="padding:7px 10px; border:1px solid #cbd5e1; border-radius:8px; font-size:0.86rem; font-weight:600;" />
           <select class="act-edit-layout" style="padding:7px 10px; border:1px solid #cbd5e1; border-radius:8px; font-size:0.84rem;">
@@ -1277,6 +1293,36 @@ function renderEditorActivitiesManage() {
     `
     )
     .join("");
+
+  wrap.querySelectorAll("[data-move-act]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const idx = Number(btn.dataset.moveAct);
+      const dir = Number(btn.dataset.dir);
+      const target = idx + dir;
+      if (target < 0 || target >= state.activities.length) return;
+      const arr = [...state.activities];
+      [arr[idx], arr[target]] = [arr[target], arr[idx]];
+      arr.forEach((a, i) => { a.sort_order = i + 1; });
+      state.activities = arr;
+      renderEditorActivitiesManage();
+      renderGallery();
+      renderHomeCategoryStrips();
+      modalProgress.start("activityEditorModal");
+      try {
+        await apiFetch("/api/activities/reorder", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ids: arr.map((a) => a.id) }),
+        });
+        modalProgress.done("activityEditorModal");
+      } catch (err) {
+        modalProgress.fail("activityEditorModal");
+        showToast(err.message, "error");
+        await loadPublicData();
+        renderEditorActivitiesManage();
+      }
+    });
+  });
 
   wrap.querySelectorAll("[data-save-act]").forEach((btn) => {
     btn.addEventListener("click", async () => {
@@ -1685,10 +1731,15 @@ function renderFolderManagerList() {
     wrap.innerHTML = `<div style="color:var(--text-muted); font-size:0.86rem;">Chưa có thư mục nào.</div>`;
     return;
   }
+  const total = state.docFolders.length;
   wrap.innerHTML = state.docFolders
     .map(
-      (f) => `
+      (f, idx) => `
       <div class="activity-manage-row" data-folder-row="${f.id}">
+        <div class="reorder-btns">
+          <button type="button" class="reorder-btn" data-move-folder="${idx}" data-dir="-1" ${idx === 0 ? "disabled" : ""} title="Đưa lên trên">▲</button>
+          <button type="button" class="reorder-btn" data-move-folder="${idx}" data-dir="1" ${idx === total - 1 ? "disabled" : ""} title="Đưa xuống dưới">▼</button>
+        </div>
         <input class="folder-edit-name" value="${escapeHtml(f.name)}" style="flex:1; padding:7px 10px; border:1px solid #cbd5e1; border-radius:8px; font-size:0.88rem; font-weight:600;" />
         <div class="tbl-actions">
           <button type="button" class="tbl-icon-btn" data-save-folder="${f.id}" title="Lưu tên thư mục">✓</button>
@@ -1698,6 +1749,35 @@ function renderFolderManagerList() {
     `
     )
     .join("");
+
+  wrap.querySelectorAll("[data-move-folder]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const idx = Number(btn.dataset.moveFolder);
+      const dir = Number(btn.dataset.dir);
+      const target = idx + dir;
+      if (target < 0 || target >= state.docFolders.length) return;
+      const arr = [...state.docFolders];
+      [arr[idx], arr[target]] = [arr[target], arr[idx]];
+      arr.forEach((f, i) => { f.sort_order = i + 1; });
+      state.docFolders = arr;
+      renderFolderManagerList();
+      renderDocuments();
+      modalProgress.start("folderManagerModal");
+      try {
+        await apiFetch("/api/doc-folders/reorder", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ids: arr.map((f) => f.id) }),
+        });
+        modalProgress.done("folderManagerModal");
+      } catch (err) {
+        modalProgress.fail("folderManagerModal");
+        showToast(err.message, "error");
+        await loadPublicData();
+        renderFolderManagerList();
+      }
+    });
+  });
 
   wrap.querySelectorAll("[data-save-folder]").forEach((btn) => {
     btn.addEventListener("click", async () => {
@@ -2895,14 +2975,16 @@ function bindEvents() {
           });
         });
       } else {
-        // Case B: Regular zigzag rows
+        // Case B: Regular zigzag rows (all photos in this activity-year share the single #edSharedActivityDate!)
+        const sharedDateEl = $("#edSharedActivityDate");
+        const sharedDate = sharedDateEl ? sharedDateEl.value : "";
         $$("#edPhotosList [data-ed-photo-id]").forEach((row) => {
           const id = Number(row.dataset.edPhotoId);
           if (state.edDeleteIds.has(id)) return;
           const title = row.querySelector(".ed-p-title")?.value.trim() || "";
-          const evDate = row.querySelector(".ed-p-date")?.value || "";
           const desc = row.querySelector(".ed-p-desc")?.value.trim() || "";
           const orig = byId.get(id);
+          const evDate = sharedDateEl ? sharedDate : (orig ? orig.event_date || "" : "");
           const changed =
             !orig ||
             (orig.title || "") !== title ||

@@ -1226,6 +1226,22 @@ class AppHandler(BaseHTTPRequestHandler):
             self.send_json({"ok": True})
             return
 
+        # Admin: Reorder document folders
+        if path == "/api/doc-folders/reorder":
+            user = self.get_current_user()
+            if not user or user["role"] != "admin":
+                self.send_json({"error": "Chỉ Admin mới có quyền sắp xếp thứ tự thư mục."}, status=403)
+                return
+            data = self.read_json_body()
+            ids = [int(x) for x in (data.get("ids") or []) if str(x).isdigit()]
+            conn = get_db()
+            for idx, fid in enumerate(ids, start=1):
+                conn.execute("UPDATE doc_folders SET sort_order = ? WHERE id = ?", (idx, fid))
+            conn.commit()
+            conn.close()
+            self.send_json({"ok": True})
+            return
+
         # Admin: Create document folder
         if path == "/api/doc-folders":
             user = self.get_current_user()
@@ -1288,6 +1304,22 @@ class AppHandler(BaseHTTPRequestHandler):
                 return
             conn.close()
             self.send_json({"folder": folder})
+            return
+
+        # Admin: Reorder Activity Categories
+        if path == "/api/activities/reorder":
+            user = self.get_current_user()
+            if not user or user["role"] != "admin":
+                self.send_json({"error": "Chỉ Admin mới có quyền sắp xếp thứ tự hoạt động."}, status=403)
+                return
+            data = self.read_json_body()
+            ids = [int(x) for x in (data.get("ids") or []) if str(x).isdigit()]
+            conn = get_db()
+            for idx, aid in enumerate(ids, start=1):
+                conn.execute("UPDATE activities SET sort_order = ? WHERE id = ?", (idx, aid))
+            conn.commit()
+            conn.close()
+            self.send_json({"ok": True})
             return
 
         # Admin: Create new Activity Category
@@ -1457,10 +1489,7 @@ class AppHandler(BaseHTTPRequestHandler):
                 with open(UPLOAD_PHOTOS_DIR / safe_name, "wb") as f:
                     f.write(opt_bytes)
                 image_url = f"/uploads/photos/{urllib.parse.quote(safe_name)}"
-                if base_title:
-                    title = f"{base_title} ({idx})" if len(photo_files) > 1 else base_title
-                else:
-                    title = f"{category} – {Path(pf['filename']).stem}"
+                title = base_title if base_title else f"{category} – {Path(pf['filename']).stem}"
 
                 cur = conn.execute(
                     """

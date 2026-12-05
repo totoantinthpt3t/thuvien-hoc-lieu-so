@@ -695,6 +695,25 @@ export default async function handler(req, res) {
         return sendJson(res, { ok: true });
       }
 
+      // Admin: Reorder document folders
+      if (path === "/api/doc-folders/reorder") {
+        const user = await getCurrentUser(req);
+        if (!user || user.role !== "admin") {
+          return sendJson(res, { error: "Chỉ Admin mới có quyền sắp xếp thứ tự thư mục." }, 403);
+        }
+        const data = await readJsonBody(req);
+        const ids = (data.ids || []).map((x) => Number(x)).filter(Boolean);
+        await Promise.all(
+          ids.map((fid, idx) =>
+            sbQuery("doc_folders", `id=eq.${fid}`, {
+              method: "PATCH",
+              body: { sort_order: idx + 1 },
+            })
+          )
+        );
+        return sendJson(res, { ok: true });
+      }
+
       // Admin: Create document folder
       if (path === "/api/doc-folders") {
         const user = await getCurrentUser(req);
@@ -750,6 +769,25 @@ export default async function handler(req, res) {
         } catch {
           return sendJson(res, { error: `Tên thư mục '${newName}' đã tồn tại.` }, 409);
         }
+      }
+
+      // Admin: Reorder activities
+      if (path === "/api/activities/reorder") {
+        const user = await getCurrentUser(req);
+        if (!user || user.role !== "admin") {
+          return sendJson(res, { error: "Chỉ Admin mới có quyền sắp xếp thứ tự hoạt động." }, 403);
+        }
+        const data = await readJsonBody(req);
+        const ids = (data.ids || []).map((x) => Number(x)).filter(Boolean);
+        await Promise.all(
+          ids.map((aid, idx) =>
+            sbQuery("activities", `id=eq.${aid}`, {
+              method: "PATCH",
+              body: { sort_order: idx + 1 },
+            })
+          )
+        );
+        return sendJson(res, { ok: true });
       }
 
       // Admin: Create activity
@@ -886,13 +924,9 @@ export default async function handler(req, res) {
         const description = String(data.description || "").trim();
         const eventDate = String(data.event_date || new Date().toISOString().slice(0, 10)).trim();
 
-        const rowsToInsert = items.map((it, idx) => {
+        const rowsToInsert = items.map((it) => {
           const stem = String(it.file_name || "anh").replace(/\.[^.]+$/, "");
-          const title = baseTitle
-            ? items.length > 1
-              ? `${baseTitle} (${idx + 1})`
-              : baseTitle
-            : `${category} – ${stem}`;
+          const title = baseTitle || `${category} – ${stem}`;
           return {
             title,
             category,
