@@ -19,7 +19,7 @@ function normalizeSupabaseUrl(raw) {
 const SUPABASE_URL = normalizeSupabaseUrl(process.env.SUPABASE_URL);
 const SUPABASE_KEY = String(process.env.SUPABASE_SERVICE_ROLE_KEY || "").trim();
 
-const ALLOWED_PHOTO_EXT = new Set([".jpg", ".jpeg", ".png", ".webp", ".gif"]);
+const ALLOWED_PHOTO_EXT = new Set([".jpg", ".jpeg", ".png", ".webp", ".gif", ".jfif"]);
 const ALLOWED_DOC_EXT = new Set([
   ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx",
   ".txt", ".md", ".csv", ".zip", ".rar", ".jpg", ".jpeg", ".png", ".webp",
@@ -220,6 +220,23 @@ async function sbCreateSignedUpload(bucket, objectPath) {
   return { signedUrl, publicUrl, token: data.token || "" };
 }
 
+async function sbUploadDirectBuffer(bucket, objectPath, buffer, contentType) {
+  const url = `${SUPABASE_URL}/storage/v1/object/${bucket}/${objectPath}`;
+  const resp = await fetch(url, {
+    method: "POST",
+    headers: sbHeaders({
+      "Content-Type": contentType || "application/octet-stream",
+      "x-upsert": "true",
+    }),
+    body: buffer,
+  });
+  if (!resp.ok) {
+    const txt = await resp.text().catch(() => "");
+    throw new Error(`Tải tệp lên Supabase Storage thất bại (${resp.status}): ${txt.slice(0, 140)}`);
+  }
+  return `${SUPABASE_URL}/storage/v1/object/public/${bucket}/${objectPath}`;
+}
+
 async function sbListBucketStats(bucket) {
   try {
     const resp = await fetch(`${SUPABASE_URL}/storage/v1/object/list/${bucket}`, {
@@ -312,7 +329,7 @@ async function getCurrentUser(req) {
   return u;
 }
 
-/* -------------------- Document Viewer HTML -------------------- */
+/* -------------------- Document Viewer HTML (Full-Screen Edge-to-Edge Native Viewer) -------------------- */
 function buildDocViewerHtml(doc) {
   const title = escapeHtml(doc.title || "Xem tài liệu");
   const category = escapeHtml(doc.category || "");
@@ -330,14 +347,14 @@ function buildDocViewerHtml(doc) {
   if (fileUrl) {
     const safeUrl = escapeHtml(fileUrl);
     if (ext === ".pdf") {
-      previewBlock = `<div class="preview-card"><iframe src="${safeUrl}" title="${title}"></iframe></div>`;
-    } else if ([".jpg", ".jpeg", ".png", ".webp", ".gif"].includes(ext)) {
-      previewBlock = `<div class="preview-card img-wrap"><img src="${safeUrl}" alt="${title}" /></div>`;
+      previewBlock = `<iframe class="full-frame" src="${safeUrl}" title="${title}"></iframe>`;
+    } else if ([".jpg", ".jpeg", ".png", ".webp", ".gif", ".jfif"].includes(ext)) {
+      previewBlock = `<div class="full-img-stage"><img src="${safeUrl}" alt="${title}" /></div>`;
     } else if ([".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx"].includes(ext)) {
       const officeUrl = `https://view.officeapps.live.com/op/embed.aspx?src=${encodeURIComponent(fileUrl)}`;
-      previewBlock = `<div class="preview-card"><iframe src="${escapeHtml(officeUrl)}" title="${title}"></iframe></div>`;
+      previewBlock = `<iframe class="full-frame" src="${escapeHtml(officeUrl)}" title="${title}"></iframe>`;
     } else {
-      previewBlock = `<div class="notice-card">Tệp đính kèm <strong>${escapeHtml(fileName)}</strong> — nhấn <strong>Tải tệp về máy</strong> ở góc phải để mở.</div>`;
+      previewBlock = `<div class="text-wrap"><div class="notice-card">Tệp đính kèm <strong>${escapeHtml(fileName)}</strong> — nhấn <strong>Tải tệp về máy</strong> ở góc trên phải để mở.</div></div>`;
     }
   }
 
@@ -345,9 +362,13 @@ function buildDocViewerHtml(doc) {
     ? `<a class="btn-download" href="${escapeHtml(fileUrl)}" download="${escapeHtml(fileName)}" target="_blank" rel="noopener">Tải tệp về máy</a>`
     : "";
 
-  const contentBlock = content
-    ? `<div class="content-card"><h3>Nội dung chi tiết</h3><pre>${content}</pre></div>`
-    : "";
+  const extraTextBlock =
+    summary || content
+      ? `<section class="text-wrap">
+          ${summary ? `<div class="meta-card"><strong>Tóm tắt:</strong> ${summary}</div>` : ""}
+          ${content ? `<div class="content-card"><h3>Nội dung chi tiết</h3><pre>${content}</pre></div>` : ""}
+         </section>`
+      : "";
 
   return `<!DOCTYPE html>
 <html lang="vi">
@@ -358,35 +379,33 @@ function buildDocViewerHtml(doc) {
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <style>
     * { box-sizing: border-box; }
-    body { margin: 0; font-family: "Be Vietnam Pro", system-ui, sans-serif; background: #f8fafc; color: #0f172a; }
-    .topbar { position: sticky; top: 0; z-index: 20; background: #0b2c54; color: #fff; padding: 14px 24px; display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
-    .topbar h1 { margin: 0; font-size: 1.05rem; font-weight: 700; }
-    .topbar-meta { font-size: 0.82rem; color: #cbd5e1; margin-top: 3px; }
-    .btn-download { display: inline-flex; align-items: center; gap: 8px; padding: 9px 18px; border-radius: 8px; background: #2563eb; color: #fff; text-decoration: none; font-weight: 700; font-size: 0.88rem; }
+    html, body { margin: 0; padding: 0; width: 100%; height: 100%; font-family: "Be Vietnam Pro", system-ui, sans-serif; background: #0f172a; color: #0f172a; }
+    body.text-only { background: #f8fafc; }
+    .topbar { position: sticky; top: 0; z-index: 20; height: 54px; background: #0b2c54; color: #fff; padding: 0 20px; display: flex; align-items: center; justify-content: space-between; gap: 16px; border-bottom: 1px solid rgba(255,255,255,0.12); }
+    .topbar-left { min-width: 0; }
+    .topbar h1 { margin: 0; font-size: 0.98rem; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .topbar-meta { font-size: 0.76rem; color: #cbd5e1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .btn-download { flex-shrink: 0; display: inline-flex; align-items: center; gap: 8px; padding: 7px 15px; border-radius: 8px; background: #2563eb; color: #fff; text-decoration: none; font-weight: 700; font-size: 0.84rem; }
     .btn-download:hover { background: #1d4ed8; }
-    .wrap { max-width: 1040px; margin: 24px auto; padding: 0 20px 48px; display: grid; gap: 18px; }
+    .full-frame { display: block; width: 100%; height: calc(100vh - 54px); border: 0; background: #1e293b; }
+    .full-img-stage { width: 100%; min-height: calc(100vh - 54px); display: flex; align-items: center; justify-content: center; padding: 16px; background: #0f172a; }
+    .full-img-stage img { max-width: 100%; max-height: calc(100vh - 86px); object-fit: contain; border-radius: 6px; }
+    .text-wrap { max-width: 1040px; margin: 0 auto; padding: 24px 20px 44px; display: grid; gap: 16px; background: #f8fafc; }
     .meta-card, .content-card, .notice-card { background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 20px 24px; }
-    .preview-card { background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; overflow: hidden; }
-    .preview-card iframe { width: 100%; height: 78vh; border: 0; display: block; }
-    .preview-card.img-wrap { padding: 16px; text-align: center; }
-    .preview-card img { max-width: 100%; border-radius: 8px; }
     .content-card h3 { margin: 0 0 12px; font-size: 1rem; color: #0b2c54; }
     .content-card pre { margin: 0; white-space: pre-wrap; font-family: inherit; line-height: 1.75; color: #334155; }
   </style>
 </head>
-<body>
+<body class="${fileUrl ? "" : "text-only"}">
   <header class="topbar">
-    <div>
+    <div class="topbar-left">
       <h1>${title}</h1>
       <div class="topbar-meta">${category} • Năm học ${schoolYear} (${semester}) • Người đăng: ${uploader} ${docDate ? "• " + docDate : ""}</div>
     </div>
     ${downloadBtn}
   </header>
-  <main class="wrap">
-    ${summary ? `<div class="meta-card"><strong>Tóm tắt:</strong> ${summary}</div>` : ""}
-    ${previewBlock}
-    ${contentBlock}
-  </main>
+  ${previewBlock}
+  ${extraTextBlock}
 </body>
 </html>`;
 }
@@ -508,6 +527,33 @@ export default async function handler(req, res) {
 
     /* -------------------- POST -------------------- */
     if (method === "POST") {
+      // Server-side direct upload fallback (for compressed photos/avatars <= 3.5MB when browser PUT is blocked)
+      if (path === "/api/storage/upload") {
+        const user = await getCurrentUser(req);
+        if (!user || !["admin", "teacher"].includes(user.role)) {
+          return sendJson(res, { error: "Bạn không có quyền tải tệp lên." }, 403);
+        }
+        const data = await readJsonBody(req);
+        const bucket = data.bucket;
+        if (!["avatars", "photos", "docs"].includes(bucket)) {
+          return sendJson(res, { error: "Bucket lưu trữ không hợp lệ." }, 400);
+        }
+        const origName = data.filename || "file.webp";
+        const ext = getExt(origName);
+        if ((bucket === "avatars" || bucket === "photos") && !ALLOWED_PHOTO_EXT.has(ext)) {
+          return sendJson(res, { error: `Định dạng ảnh ${ext} không hỗ trợ.` }, 400);
+        }
+        if (bucket === "docs" && ext && !ALLOWED_DOC_EXT.has(ext)) {
+          return sendJson(res, { error: `Định dạng tài liệu ${ext} không hỗ trợ.` }, 400);
+        }
+        const b64 = String(data.base64 || "");
+        if (!b64) return sendJson(res, { error: "Dữ liệu tệp trống." }, 400);
+        const buf = Buffer.from(b64, "base64");
+        const safeName = sanitizeFilename(origName);
+        const publicUrl = await sbUploadDirectBuffer(bucket, safeName, buf, data.contentType);
+        return sendJson(res, { publicUrl, safeName, fileSize: buf.length });
+      }
+
       // Signed direct upload URL for Supabase Storage (supports up to 50MB files cleanly!)
       if (path === "/api/storage/sign-upload") {
         const user = await getCurrentUser(req);
@@ -766,45 +812,59 @@ export default async function handler(req, res) {
         }
       }
 
-      // Batch update/delete photos
+      // Batch update/delete photos (FAST parallel execution — 1 query + Promise.all!)
       if (path === "/api/photos/batch") {
         const user = await getCurrentUser(req);
         if (!user || !["admin", "teacher"].includes(user.role)) {
           return sendJson(res, { error: "Bạn không có quyền chỉnh sửa hoạt động." }, 403);
         }
         const data = await readJsonBody(req);
-        const updates = data.updates || [];
-        const deleteIds = data.delete_ids || [];
+        const updates = (data.updates || []).filter((x) => x && x.id);
+        const deleteIds = (data.delete_ids || []).map((x) => Number(x)).filter(Boolean);
 
+        const allIds = Array.from(new Set([...updates.map((x) => Number(x.id)), ...deleteIds]));
+        const existingMap = new Map();
+        if (allIds.length) {
+          const rows = await sbQuery("photos", `id=in.(${allIds.join(",")})&select=*`);
+          for (const r of rows || []) existingMap.set(Number(r.id), r);
+        }
+
+        const tasks = [];
         for (const item of updates) {
-          if (!item.id) continue;
-          const rows = await sbQuery("photos", `id=eq.${item.id}&limit=1`);
-          if (!rows || !rows.length) continue;
-          const cur = rows[0];
+          const cur = existingMap.get(Number(item.id));
+          if (!cur) continue;
           if (user.role !== "admin" && cur.uploaded_by !== user.id) continue;
-          await sbQuery("photos", `id=eq.${item.id}`, {
-            method: "PATCH",
-            body: {
-              title: String(item.title || cur.title).trim(),
-              description: item.description !== undefined ? String(item.description).trim() : cur.description,
-              event_date: String(item.event_date || cur.event_date).trim(),
-              school_year: String(item.school_year || cur.school_year).trim(),
-              teacher_group: item.teacher_group !== undefined ? String(item.teacher_group).trim() : cur.teacher_group,
-            },
-          });
+          tasks.push(
+            sbQuery("photos", `id=eq.${cur.id}`, {
+              method: "PATCH",
+              body: {
+                title: String(item.title || cur.title).trim(),
+                description: item.description !== undefined ? String(item.description).trim() : cur.description,
+                event_date: String(item.event_date || cur.event_date).trim(),
+                school_year: String(item.school_year || cur.school_year).trim(),
+                teacher_group: item.teacher_group !== undefined ? String(item.teacher_group).trim() : cur.teacher_group,
+              },
+            })
+          );
         }
 
         for (const pid of deleteIds) {
-          const rows = await sbQuery("photos", `id=eq.${pid}&limit=1`);
-          if (!rows || !rows.length) continue;
-          const cur = rows[0];
+          const cur = existingMap.get(pid);
+          if (!cur) continue;
           if (user.role !== "admin" && cur.uploaded_by !== user.id) continue;
-          await sbDeleteStorageByPublicUrl(cur.image_url);
-          await sbQuery("photos", `id=eq.${pid}`, { method: "DELETE" });
+          tasks.push(
+            (async () => {
+              await sbDeleteStorageByPublicUrl(cur.image_url);
+              await sbQuery("photos", `id=eq.${pid}`, { method: "DELETE" });
+            })()
+          );
         }
 
-        await logAction(user, "Cập nhật nội dung hoạt động", `Sửa ${updates.length} ảnh, xóa ${deleteIds.length} ảnh`);
-        return sendJson(res, { ok: true });
+        if (tasks.length) {
+          await Promise.all(tasks);
+          await logAction(user, "Cập nhật nội dung hoạt động", `Sửa ${updates.length} ảnh, xóa ${deleteIds.length} ảnh`);
+        }
+        return sendJson(res, { ok: true, updated: updates.length, deleted: deleteIds.length });
       }
 
       // Save newly uploaded activity photos (JSON array after direct Supabase upload)

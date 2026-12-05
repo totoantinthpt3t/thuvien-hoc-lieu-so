@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/styles.css?v=17" />
+  <link rel="stylesheet" href="/styles.css?v=18" />
 </head>
 <body>
   <!-- ==================== HEADER ==================== -->
@@ -152,7 +152,7 @@
               “Mỗi tiết dạy là một hành trình sẻ chia tri thức, mỗi khoảnh khắc bên nhau là một kỷ niệm đẹp để cả tập thể cùng gìn giữ qua từng năm học.”
             </blockquote>
             <div class="warm-about-actions">
-              <button type="button" class="btn btn-primary" data-route="gioi-thieu">Đội ngũ giảng viên</button>
+              <button type="button" class="btn btn-primary" data-route="gioi-thieu">Đội ngũ giáo viên</button>
               <button type="button" class="btn btn-outline" data-route="hoat-dong">Hoạt động của tổ</button>
               <button type="button" class="icon-edit-square hidden" id="openHomeAboutEditorBtn" title="Chỉnh sửa Sơ lược tổ" aria-label="Chỉnh sửa Sơ lược tổ">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M17 3a2.83 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"/></svg>
@@ -185,7 +185,7 @@
             <div style="display:flex; align-items:flex-end; justify-content:space-between; gap:16px; flex-wrap:wrap;">
               <div>
                 <span class="section-eyebrow">Giới thiệu chung</span>
-                <h1 class="section-title">Thông tin Tổ &amp; Đội ngũ Giảng viên</h1>
+                <h1 class="section-title">Thông tin Tổ &amp; Đội ngũ Giáo viên</h1>
               </div>
               <button type="button" class="icon-edit-square hidden" id="openAboutIntroEditorBtn" title="Chỉnh sửa đoạn mô tả giới thiệu tổ" aria-label="Chỉnh sửa mô tả giới thiệu tổ">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M17 3a2.83 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"/></svg>
@@ -614,6 +614,7 @@
               <div>
                 <button type="button" class="btn-modal-primary" id="edUploadNewBtn" style="padding:7px 15px; font-size:0.84rem;">Tải ảnh vào năm học này</button>
               </div>
+              <div class="form-error hidden" id="edUploadError"></div>
             </div>
           </div>
 
@@ -1058,6 +1059,6 @@
 
   <div class="toast-container" id="toastContainer"></div>
 
-  <script src="/app.js?v=17"></script>
+  <script src="/app.js?v=18"></script>
 </body>
 </html>

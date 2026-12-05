@@ -183,6 +183,12 @@ function navigateTo(route, updateHash = true) {
   if (route === "trang-chu") {
     requestAnimationFrame(recalcAllStripShifts);
   }
+  if (route === "quan-tri" && isAdminUser()) {
+    loadAdminData();
+  }
+  if (route === "tai-lieu" && state.user && !state.documents.length) {
+    loadDocuments();
+  }
 }
 
 /* -------------------- Modals (Bulletproof Background Scroll Lock) -------------------- */
@@ -239,6 +245,73 @@ function guardModalWheel(e) {
     e.preventDefault();
   }
 }
+
+/* -------------------- Slim Top Modal Progress Bar (Item 5) -------------------- */
+const _modalProgTimers = new Map();
+
+function ensureModalProgressBar(modalId) {
+  const modal = document.getElementById(modalId);
+  if (!modal) return null;
+  const box = modal.querySelector(".modal-box");
+  if (!box) return null;
+  let wrap = box.querySelector(".modal-top-progress");
+  if (!wrap) {
+    wrap = document.createElement("div");
+    wrap.className = "modal-top-progress";
+    wrap.innerHTML = `<div class="modal-top-progress-bar"></div>`;
+    box.insertBefore(wrap, box.firstChild);
+  }
+  return wrap;
+}
+
+const modalProgress = {
+  start(modalId, initialPct = 22) {
+    const wrap = ensureModalProgressBar(modalId);
+    if (!wrap) return;
+    clearInterval(_modalProgTimers.get(modalId));
+    const bar = wrap.querySelector(".modal-top-progress-bar");
+    let cur = initialPct;
+    wrap.classList.add("active");
+    bar.style.width = `${cur}%`;
+    const t = setInterval(() => {
+      if (cur < 86) {
+        cur += Math.max(1.5, (86 - cur) * 0.14);
+        bar.style.width = `${cur.toFixed(1)}%`;
+      }
+    }, 180);
+    _modalProgTimers.set(modalId, t);
+  },
+  set(modalId, pct) {
+    const wrap = ensureModalProgressBar(modalId);
+    if (!wrap) return;
+    wrap.classList.add("active");
+    const bar = wrap.querySelector(".modal-top-progress-bar");
+    bar.style.width = `${Math.max(0, Math.min(100, pct))}%`;
+  },
+  done(modalId) {
+    clearInterval(_modalProgTimers.get(modalId));
+    _modalProgTimers.delete(modalId);
+    const wrap = ensureModalProgressBar(modalId);
+    if (!wrap) return;
+    const bar = wrap.querySelector(".modal-top-progress-bar");
+    bar.style.width = "100%";
+    setTimeout(() => {
+      wrap.classList.remove("active");
+      setTimeout(() => {
+        if (!wrap.classList.contains("active")) bar.style.width = "0%";
+      }, 220);
+    }, 180);
+  },
+  fail(modalId) {
+    clearInterval(_modalProgTimers.get(modalId));
+    _modalProgTimers.delete(modalId);
+    const wrap = ensureModalProgressBar(modalId);
+    if (!wrap) return;
+    wrap.classList.remove("active");
+    const bar = wrap.querySelector(".modal-top-progress-bar");
+    bar.style.width = "0%";
+  },
+};
 
 function openModal(id) {
   const el = document.getElementById(id);
@@ -526,8 +599,30 @@ function renderHomeCategoryStrips() {
   requestAnimationFrame(recalcAllStripShifts);
 }
 
+let _marqueeObserver = null;
+
+function observeMarquees() {
+  if (_marqueeObserver) {
+    _marqueeObserver.disconnect();
+    _marqueeObserver = null;
+  }
+  const viewports = $$("[data-strip-viewport]");
+  if (!viewports.length || typeof IntersectionObserver === "undefined") return;
+
+  _marqueeObserver = new IntersectionObserver(
+    (entries) => {
+      entries.forEach((entry) => {
+        const track = entry.target.querySelector(".marquee-track");
+        if (track) track.classList.toggle("paused", !entry.isIntersecting);
+      });
+    },
+    { rootMargin: "120px 0px" }
+  );
+  viewports.forEach((vp) => _marqueeObserver.observe(vp));
+}
+
 function recalcAllStripShifts() {
-  // Continuous -50% GPU marquee needs no JS pixel offset recalculation
+  observeMarquees();
 }
 
 /* -------------------- Helper: Match Teacher from state.members (for Thao giảng) -------------------- */
@@ -1031,6 +1126,8 @@ function renderEditorPhotosList() {
   const act = state.activities.find((a) => a.name === cat);
   const isLesson = act && act.layout_type === "lesson_group";
   $("#edNewTeacherWrap").classList.toggle("hidden", !isLesson);
+  const errEl = $("#edUploadError");
+  if (errEl) errEl.classList.add("hidden");
 
   const items = state.photos.filter(
     (p) => p.category === cat && (p.school_year || state.realtime.current_school_year) === yr
@@ -1042,59 +1139,111 @@ function renderEditorPhotosList() {
     return;
   }
 
-  list.innerHTML = items
-    .map((p) => {
-      const marked = state.edDeleteIds.has(p.id);
-      const matchedM = isLesson ? findMemberByTeacherGroup(p.teacher_group) : null;
-      const tAvatarHtml =
-        matchedM && matchedM.avatar_url
-          ? `<img src="${matchedM.avatar_url}" alt="${escapeHtml(matchedM.full_name)}" />`
-          : escapeHtml(getInitials(p.teacher_group || "GV"));
-
-      return `
-        <div class="editor-photo-row ${marked ? "marked-delete" : ""}" data-ed-photo-id="${p.id}">
-          <img class="editor-photo-thumb" src="${p.image_url}" alt="" />
-          <div class="form-grid" style="gap:8px;">
-            <div class="form-row-2" style="gap:8px;">
-              <div class="field">
-                <label style="font-size:0.75rem; margin-bottom:3px;">Tiêu đề</label>
-                <input class="ed-p-title" value="${escapeHtml(p.title)}" />
-              </div>
-              <div class="field">
-                <label style="font-size:0.75rem; margin-bottom:3px;">Ngày</label>
-                <input class="ed-p-date" type="date" value="${escapeHtml(p.event_date || "")}" />
-              </div>
-            </div>
-            ${
-              isLesson
-                ? `<div class="field">
-                     <label style="font-size:0.75rem; margin-bottom:3px;">Giáo viên thao giảng</label>
-                     <div class="teacher-picker-row">
-                       <div class="teacher-picker-avatar ed-p-teacher-avatar">${tAvatarHtml}</div>
-                       <select class="ed-p-teacher">${buildTeacherOptionsHtml(p.teacher_group || "")}</select>
-                     </div>
-                   </div>`
-                : ""
-            }
-            <div class="field">
-              <label style="font-size:0.75rem; margin-bottom:3px;">Nội dung mô tả (hiển thị cạnh ảnh)</label>
-              <textarea class="ed-p-desc" rows="2">${escapeHtml(p.description || "")}</textarea>
-            </div>
-          </div>
-          <button type="button" class="tbl-icon-btn danger" data-ed-toggle-del="${p.id}" title="${marked ? "Hoàn tác xóa" : "Xóa ảnh này"}">
-            ${marked ? "↩" : ICON_X}
-          </button>
-        </div>
-      `;
-    })
-    .join("");
-
-  list.querySelectorAll(".ed-p-teacher").forEach((sel) => {
-    sel.addEventListener("change", () => {
-      const avEl = sel.closest(".teacher-picker-row")?.querySelector(".ed-p-teacher-avatar");
-      renderAvatarIntoEl(avEl, sel.value);
+  // Item 7: For lesson_group activities, group photos by teacher so Admin edits shared teacher / title / date ONCE,
+  // while still customizing each photo's own caption (description)!
+  if (isLesson) {
+    const groups = new Map();
+    items.forEach((p) => {
+      const key = (p.teacher_group || "").trim() || "__unassigned__";
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(p);
     });
-  });
+
+    list.innerHTML = Array.from(groups.entries())
+      .map(([gKey, gPhotos], gIdx) => {
+        const rep = gPhotos[0];
+        const rawTeacher = gKey === "__unassigned__" ? "" : gKey;
+        const matchedM = findMemberByTeacherGroup(rawTeacher);
+        const tAvatarHtml =
+          matchedM && matchedM.avatar_url
+            ? `<img src="${matchedM.avatar_url}" alt="${escapeHtml(matchedM.full_name)}" />`
+            : escapeHtml(getInitials(rawTeacher || "GV"));
+
+        const subRowsHtml = gPhotos
+          .map((p) => {
+            const marked = state.edDeleteIds.has(p.id);
+            return `
+              <div class="ed-lesson-subrow ${marked ? "marked-delete" : ""}" data-ed-photo-id="${p.id}">
+                <img class="ed-lesson-subthumb" src="${p.image_url}" alt="" loading="lazy" />
+                <div class="field" style="margin:0;">
+                  <label style="font-size:0.73rem; margin-bottom:2px;">Chú thích riêng cho ảnh này</label>
+                  <textarea class="ed-p-desc" rows="2" placeholder="Nhập chú thích riêng cho ảnh...">${escapeHtml(p.description || "")}</textarea>
+                </div>
+                <button type="button" class="tbl-icon-btn danger" data-ed-toggle-del="${p.id}" title="${marked ? "Hoàn tác xóa" : "Xóa ảnh này"}">
+                  ${marked ? "↩" : ICON_X}
+                </button>
+              </div>
+            `;
+          })
+          .join("");
+
+        return `
+          <div class="ed-lesson-group" data-ed-lesson-group="${gIdx}">
+            <div class="ed-lesson-group-head">
+              <div class="ed-lesson-group-top">
+                <div class="field" style="flex:1; min-width:220px; margin:0;">
+                  <label style="font-size:0.75rem; margin-bottom:3px;">Giáo viên phụ trách (áp dụng chung cả nhóm)</label>
+                  <div class="teacher-picker-row">
+                    <div class="teacher-picker-avatar ed-lg-teacher-avatar">${tAvatarHtml}</div>
+                    <select class="ed-lg-teacher">${buildTeacherOptionsHtml(rawTeacher)}</select>
+                  </div>
+                </div>
+                <span class="ed-lesson-count-pill">${gPhotos.length} ảnh</span>
+              </div>
+              <div class="form-row-2" style="gap:8px;">
+                <div class="field" style="margin:0;">
+                  <label style="font-size:0.75rem; margin-bottom:3px;">Tiêu đề chung cho cả nhóm ảnh</label>
+                  <input class="ed-lg-title" value="${escapeHtml(rep.title || "")}" placeholder="VD: Tiết thao giảng Tin học..." />
+                </div>
+                <div class="field" style="margin:0;">
+                  <label style="font-size:0.75rem; margin-bottom:3px;">Ngày thực hiện chung</label>
+                  <input class="ed-lg-date" type="date" value="${escapeHtml(rep.event_date || "")}" />
+                </div>
+              </div>
+            </div>
+            <div class="ed-lesson-sublist">${subRowsHtml}</div>
+          </div>
+        `;
+      })
+      .join("");
+
+    list.querySelectorAll(".ed-lg-teacher").forEach((sel) => {
+      sel.addEventListener("change", () => {
+        const avEl = sel.closest(".teacher-picker-row")?.querySelector(".ed-lg-teacher-avatar");
+        renderAvatarIntoEl(avEl, sel.value);
+      });
+    });
+  } else {
+    list.innerHTML = items
+      .map((p) => {
+        const marked = state.edDeleteIds.has(p.id);
+        return `
+          <div class="editor-photo-row ${marked ? "marked-delete" : ""}" data-ed-photo-id="${p.id}">
+            <img class="editor-photo-thumb" src="${p.image_url}" alt="" loading="lazy" />
+            <div class="form-grid" style="gap:8px;">
+              <div class="form-row-2" style="gap:8px;">
+                <div class="field">
+                  <label style="font-size:0.75rem; margin-bottom:3px;">Tiêu đề</label>
+                  <input class="ed-p-title" value="${escapeHtml(p.title)}" />
+                </div>
+                <div class="field">
+                  <label style="font-size:0.75rem; margin-bottom:3px;">Ngày</label>
+                  <input class="ed-p-date" type="date" value="${escapeHtml(p.event_date || "")}" />
+                </div>
+              </div>
+              <div class="field">
+                <label style="font-size:0.75rem; margin-bottom:3px;">Nội dung mô tả (hiển thị cạnh ảnh)</label>
+                <textarea class="ed-p-desc" rows="2">${escapeHtml(p.description || "")}</textarea>
+              </div>
+            </div>
+            <button type="button" class="tbl-icon-btn danger" data-ed-toggle-del="${p.id}" title="${marked ? "Hoàn tác xóa" : "Xóa ảnh này"}">
+              ${marked ? "↩" : ICON_X}
+            </button>
+          </div>
+        `;
+      })
+      .join("");
+  }
 
   list.querySelectorAll("[data-ed-toggle-del]").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -1953,9 +2102,31 @@ function closeLightbox() {
   syncBodyModalLock();
 }
 
-/* -------------------- Data Loaders -------------------- */
-async function loadPublicData() {
-  const data = await apiFetch("/api/public/overview");
+/* -------------------- Instant Cache + Data Loaders (Zero-Delay Hydration!) -------------------- */
+function cacheAuthUser(user) {
+  try {
+    if (user) localStorage.setItem("hls_user", JSON.stringify(user));
+    else localStorage.removeItem("hls_user");
+  } catch {}
+}
+
+function hydrateCachedAuth() {
+  if (!state.token) return false;
+  try {
+    const raw = localStorage.getItem("hls_user");
+    if (!raw) return false;
+    const u = JSON.parse(raw);
+    if (u && u.username) {
+      state.user = u;
+      renderAuthUI();
+      return true;
+    }
+  } catch {}
+  return false;
+}
+
+function applyOverviewData(data) {
+  if (!data) return;
   state.cloudMode = !!data.cloud_mode;
   state.settings = data.settings || {};
   state.activities = data.activities || [];
@@ -1969,7 +2140,28 @@ async function loadPublicData() {
   renderHomeCategoryStrips();
   renderMembers();
   renderGallery();
-  renderAdminPanel();
+  if (state.currentRoute === "quan-tri") renderAdminPanel();
+}
+
+function hydrateCachedOverview() {
+  try {
+    const raw = sessionStorage.getItem("hls_overview_v1");
+    if (!raw) return false;
+    const data = JSON.parse(raw);
+    if (data && data.settings) {
+      applyOverviewData(data);
+      return true;
+    }
+  } catch {}
+  return false;
+}
+
+async function loadPublicData() {
+  const data = await apiFetch("/api/public/overview");
+  try {
+    sessionStorage.setItem("hls_overview_v1", JSON.stringify(data));
+  } catch {}
+  applyOverviewData(data);
 }
 
 /* -------------------- Interactive Circular Avatar Cropper (Drag + Zoom + Canvas Export) -------------------- */
@@ -2060,8 +2252,10 @@ function compressImageFile(file, { maxSide = 1920, quality = 0.84 } = {}) {
                 }
                 return;
               }
-              // Keep original if image didn't need resizing and compressed blob isn't smaller
-              if (scale >= 1 && blob.size >= file.size) {
+              // Keep original ONLY if extension is standard, didn't need resizing, and compressed blob isn't smaller
+              const origExt = (file.name || "").split(".").pop().toLowerCase();
+              const isStdExt = ["jpg", "jpeg", "png", "webp"].includes(origExt);
+              if (isStdExt && scale >= 1 && blob.size >= file.size) {
                 URL.revokeObjectURL(imgUrl);
                 resolve(file);
                 return;
@@ -2093,32 +2287,67 @@ function compressImageFile(file, { maxSide = 1920, quality = 0.84 } = {}) {
   });
 }
 
+function blobToBase64(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const res = String(reader.result || "");
+      const idx = res.indexOf(",");
+      resolve(idx >= 0 ? res.slice(idx + 1) : res);
+    };
+    reader.onerror = () => reject(new Error("Không thể đọc dữ liệu tệp."));
+    reader.readAsDataURL(blob);
+  });
+}
+
 async function uploadDirectToSupabase(bucket, fileOrBlob, filenameOverride = null) {
   const fname = filenameOverride || (fileOrBlob && fileOrBlob.name) || "file.bin";
-  const sign = await apiFetch("/api/storage/sign-upload", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ bucket, filename: fname }),
-  });
-  if (!sign || !sign.signedUrl) {
-    throw new Error("Không thể khởi tạo đường dẫn tải lên đám mây.");
+  const contentType = (fileOrBlob && fileOrBlob.type) || "application/octet-stream";
+
+  // 1. Primary path: Direct signed PUT to Supabase Storage (supports up to 50MB files!)
+  let directErr = null;
+  try {
+    const sign = await apiFetch("/api/storage/sign-upload", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ bucket, filename: fname }),
+    });
+    if (sign && sign.signedUrl) {
+      const putRes = await fetch(sign.signedUrl, {
+        method: "PUT",
+        headers: { "Content-Type": contentType },
+        body: fileOrBlob,
+      });
+      if (putRes.ok) {
+        return {
+          publicUrl: sign.publicUrl,
+          fileName: fname,
+          fileSize: fileOrBlob.size || 0,
+        };
+      }
+      const errTxt = await putRes.text().catch(() => "");
+      directErr = new Error(`Supabase Storage (${putRes.status}): ${errTxt.slice(0, 120)}`);
+    }
+  } catch (e) {
+    directErr = e;
   }
-  const putRes = await fetch(sign.signedUrl, {
-    method: "PUT",
-    headers: {
-      "Content-Type": (fileOrBlob && fileOrBlob.type) || "application/octet-stream",
-      "x-upsert": "true",
-    },
-    body: fileOrBlob,
-  });
-  if (!putRes.ok) {
-    throw new Error(`Tải tệp lên đám mây thất bại (${putRes.status}).`);
+
+  // 2. Automatic bulletproof fallback via same-origin Vercel API for files <= 3.2 MB (bypasses strict school firewall/CORS!)
+  if (fileOrBlob && (fileOrBlob.size || 0) <= 3.2 * 1024 * 1024) {
+    const base64 = await blobToBase64(fileOrBlob);
+    const up = await apiFetch("/api/storage/upload", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ bucket, filename: fname, contentType, base64 }),
+    });
+    return {
+      publicUrl: up.publicUrl,
+      fileName: fname,
+      fileSize: up.fileSize || fileOrBlob.size || 0,
+    };
   }
-  return {
-    publicUrl: sign.publicUrl,
-    fileName: fname,
-    fileSize: fileOrBlob.size || 0,
-  };
+
+  throw directErr || new Error("Tải tệp lên đám mây thất bại.");
 }
 
 function applyCroppedAvatar() {
@@ -2196,18 +2425,31 @@ async function loadAdminData() {
 }
 
 async function checkSession() {
+  if (!state.token) {
+    state.user = null;
+    cacheAuthUser(null);
+    renderAuthUI();
+    return;
+  }
   try {
     const res = await apiFetch("/api/auth/me");
     state.user = res.user || null;
   } catch {
     state.user = null;
   }
+  cacheAuthUser(state.user);
+  if (!state.user) {
+    state.token = null;
+    localStorage.removeItem("hls_token");
+  }
   renderAuthUI();
-  renderMembers();
-  renderGallery();
   if (state.user) {
-    await loadDocuments();
-    await loadAdminData();
+    // Load documents & admin data in parallel without blocking initial paint!
+    const bgTasks = [loadDocuments()];
+    if (state.user.role === "admin" && state.currentRoute === "quan-tri") {
+      bgTasks.push(loadAdminData());
+    }
+    await Promise.all(bgTasks);
   }
 }
 
@@ -2291,6 +2533,9 @@ function bindEvents() {
       showToast("Vui lòng chọn ít nhất 1 ảnh (hoặc bấm Mặc định tự động).", "error");
       return;
     }
+    const btn = $("#heroSliderSaveBtn");
+    btn.disabled = true;
+    modalProgress.start("heroSliderEditorModal");
     try {
       const res = await apiFetch("/api/admin/settings", {
         method: "POST",
@@ -2299,10 +2544,14 @@ function bindEvents() {
       });
       state.settings = res.settings;
       renderHeroSlider();
+      modalProgress.done("heroSliderEditorModal");
       closeModal("heroSliderEditorModal");
       showToast(`Đã lưu ${state.heroPickIds.length} ảnh nổi bật ở đầu Trang chủ!`, "success");
     } catch (err) {
+      modalProgress.fail("heroSliderEditorModal");
       showToast(err.message, "error");
+    } finally {
+      btn.disabled = false;
     }
   });
 
@@ -2348,6 +2597,7 @@ function bindEvents() {
   $("#homeEditorForm").addEventListener("submit", async (e) => {
     e.preventDefault();
     const payload = Object.fromEntries(new FormData(e.target).entries());
+    modalProgress.start("homeEditorModal");
     try {
       const res = await apiFetch("/api/admin/settings", {
         method: "POST",
@@ -2356,10 +2606,11 @@ function bindEvents() {
       });
       state.settings = res.settings;
       renderSettings();
+      modalProgress.done("homeEditorModal");
       closeModal("homeEditorModal");
       showToast("Đã lưu nội dung Trang chủ!", "success");
-      await loadAdminData();
     } catch (err) {
+      modalProgress.fail("homeEditorModal");
       showToast(err.message, "error");
     }
   });
@@ -2451,6 +2702,7 @@ function bindEvents() {
   $("#aboutIntroForm").addEventListener("submit", async (e) => {
     e.preventDefault();
     const text = $("#aboutIntroTextarea").value.trim();
+    modalProgress.start("aboutIntroModal");
     try {
       const res = await apiFetch("/api/admin/settings", {
         method: "POST",
@@ -2459,9 +2711,11 @@ function bindEvents() {
       });
       state.settings = res.settings;
       renderSettings();
+      modalProgress.done("aboutIntroModal");
       closeModal("aboutIntroModal");
       showToast("Đã cập nhật mô tả Giới thiệu tổ!", "success");
     } catch (err) {
+      modalProgress.fail("aboutIntroModal");
       showToast(err.message, "error");
     }
   });
@@ -2490,9 +2744,72 @@ function bindEvents() {
     renderEditorPhotosList();
   });
 
-  // Upload new photos inside Unified Activity Editor (auto balanced compression before upload!)
+  // Shared reliable uploader for queued files inside Unified Activity Editor
+  async function uploadQueuedActivityPhotos() {
+    const filesInput = $("#edNewFiles");
+    if (!filesInput.files || !filesInput.files.length) return 0;
+
+    const cat = $("#edActivitySelect").value;
+    const act = state.activities.find((a) => a.name === cat);
+    const isLesson = act && act.layout_type === "lesson_group";
+    const teacherGroup = isLesson ? $("#edNewTeacher").value.trim() : "";
+
+    const rawFiles = Array.from(filesInput.files);
+    modalProgress.set("activityEditorModal", 20);
+    const compressed = await Promise.all(
+      rawFiles.map((f) => compressImageFile(f, { maxSide: 1920, quality: 0.84 }))
+    );
+    modalProgress.set("activityEditorModal", 45);
+
+    let res;
+    if (state.cloudMode) {
+      let doneCnt = 0;
+      const uploadedItems = await Promise.all(
+        compressed.map(async (f) => {
+          const up = await uploadDirectToSupabase("photos", f, f.name);
+          doneCnt += 1;
+          modalProgress.set("activityEditorModal", 45 + Math.round((doneCnt / compressed.length) * 38));
+          return { image_url: up.publicUrl, file_name: up.fileName };
+        })
+      );
+      res = await apiFetch("/api/photos", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          category: cat,
+          school_year: $("#edYearSelect").value,
+          title: $("#edNewTitle").value.trim(),
+          description: $("#edNewDesc").value.trim(),
+          event_date: $("#edNewDate").value,
+          teacher_group: teacherGroup,
+          items: uploadedItems,
+        }),
+      });
+    } else {
+      const fd = new FormData();
+      fd.append("category", cat);
+      fd.append("school_year", $("#edYearSelect").value);
+      fd.append("title", $("#edNewTitle").value.trim());
+      fd.append("description", $("#edNewDesc").value.trim());
+      fd.append("event_date", $("#edNewDate").value);
+      fd.append("teacher_group", teacherGroup);
+      for (const f of compressed) {
+        fd.append("file", f, f.name);
+      }
+      res = await apiFetch("/api/photos", { method: "POST", body: fd });
+    }
+
+    filesInput.value = "";
+    $("#edNewTitle").value = "";
+    $("#edNewDesc").value = "";
+    return res.count || compressed.length;
+  }
+
+  // Upload new photos button inside Unified Activity Editor
   $("#edUploadNewBtn").addEventListener("click", async () => {
     const filesInput = $("#edNewFiles");
+    const errEl = $("#edUploadError");
+    if (errEl) errEl.classList.add("hidden");
     if (!filesInput.files || !filesInput.files.length) {
       showToast("Vui lòng chọn ít nhất 1 tệp hình ảnh.", "error");
       return;
@@ -2500,53 +2817,21 @@ function bindEvents() {
     const uploadBtn = $("#edUploadNewBtn");
     const origLabel = uploadBtn.textContent;
     uploadBtn.disabled = true;
-    uploadBtn.textContent = "Đang tối ưu & tải ảnh...";
+    uploadBtn.textContent = "Đang nén & tải ảnh...";
+    modalProgress.start("activityEditorModal", 12);
     try {
-      const compressed = await Promise.all(
-        Array.from(filesInput.files).map((f) => compressImageFile(f, { maxSide: 1920, quality: 0.84 }))
-      );
-
-      let res;
-      if (state.cloudMode) {
-        const uploadedItems = await Promise.all(
-          compressed.map(async (f) => {
-            const up = await uploadDirectToSupabase("photos", f, f.name);
-            return { image_url: up.publicUrl, file_name: up.fileName };
-          })
-        );
-        res = await apiFetch("/api/photos", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            category: $("#edActivitySelect").value,
-            school_year: $("#edYearSelect").value,
-            title: $("#edNewTitle").value.trim(),
-            description: $("#edNewDesc").value.trim(),
-            event_date: $("#edNewDate").value,
-            teacher_group: $("#edNewTeacher").value.trim(),
-            items: uploadedItems,
-          }),
-        });
-      } else {
-        const fd = new FormData();
-        fd.append("category", $("#edActivitySelect").value);
-        fd.append("school_year", $("#edYearSelect").value);
-        fd.append("title", $("#edNewTitle").value.trim());
-        fd.append("description", $("#edNewDesc").value.trim());
-        fd.append("event_date", $("#edNewDate").value);
-        fd.append("teacher_group", $("#edNewTeacher").value.trim());
-        for (const f of compressed) {
-          fd.append("file", f, f.name);
-        }
-        res = await apiFetch("/api/photos", { method: "POST", body: fd });
-      }
-      filesInput.value = "";
-      $("#edNewTitle").value = "";
-      $("#edNewDesc").value = "";
-      showToast(`Đã tối ưu & thêm ${res.count || 1} ảnh vào hoạt động!`, "success");
+      const count = await uploadQueuedActivityPhotos();
+      modalProgress.set("activityEditorModal", 90);
       await loadPublicData();
       renderEditorPhotosList();
+      modalProgress.done("activityEditorModal");
+      showToast(`Đã tải lên ${count} ảnh vào hoạt động!`, "success");
     } catch (err) {
+      modalProgress.fail("activityEditorModal");
+      if (errEl) {
+        errEl.textContent = `Lỗi tải ảnh: ${err.message}`;
+        errEl.classList.remove("hidden");
+      }
       showToast(err.message, "error");
     } finally {
       uploadBtn.disabled = false;
@@ -2554,36 +2839,121 @@ function bindEvents() {
     }
   });
 
-  // Save ALL photo text/delete edits in Unified Activity Editor
+  // Save ALL photo text/delete edits (AND auto-upload any queued #edNewFiles!) — Dirty-only fast parallel save!
   $("#edSaveAllBtn").addEventListener("click", async () => {
-    const yr = $("#edYearSelect").value;
-    const updates = [];
-    $$("#edPhotosList [data-ed-photo-id]").forEach((row) => {
-      const id = Number(row.dataset.edPhotoId);
-      if (state.edDeleteIds.has(id)) return;
-      const teacherInput = row.querySelector(".ed-p-teacher");
-      updates.push({
-        id,
-        title: row.querySelector(".ed-p-title").value.trim(),
-        event_date: row.querySelector(".ed-p-date").value,
-        description: row.querySelector(".ed-p-desc").value.trim(),
-        school_year: yr,
-        teacher_group: teacherInput ? teacherInput.value.trim() : undefined,
-      });
-    });
+    const errEl = $("#edUploadError");
+    if (errEl) errEl.classList.add("hidden");
+    const saveBtn = $("#edSaveAllBtn");
+    const origText = saveBtn.textContent;
+    saveBtn.disabled = true;
+    saveBtn.textContent = "Đang lưu...";
+    modalProgress.start("activityEditorModal", 15);
 
     try {
-      await apiFetch("/api/photos/batch", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ updates, delete_ids: Array.from(state.edDeleteIds) }),
-      });
+      // 1. If user picked new photos in the upload box and clicked "Lưu tất cả thay đổi" directly, upload them too!
+      let uploadedCount = 0;
+      const filesInput = $("#edNewFiles");
+      if (filesInput && filesInput.files && filesInput.files.length) {
+        saveBtn.textContent = "Đang tải ảnh mới...";
+        uploadedCount = await uploadQueuedActivityPhotos();
+      }
+
+      // 2. Collect ONLY modified photos (dirty check against state.photos -> 10x faster saves!)
+      const yr = $("#edYearSelect").value;
+      const byId = new Map(state.photos.map((p) => [Number(p.id), p]));
+      const updates = [];
+
+      // Case A: Grouped teacher cards (lesson_group — shared teacher, title, date + individual description!)
+      const lessonGroups = $$("#edPhotosList [data-ed-lesson-group]");
+      if (lessonGroups.length) {
+        lessonGroups.forEach((grp) => {
+          const sharedTeacher = grp.querySelector(".ed-lg-teacher")?.value.trim() || "";
+          const sharedTitle = grp.querySelector(".ed-lg-title")?.value.trim() || "";
+          const sharedDate = grp.querySelector(".ed-lg-date")?.value || "";
+          grp.querySelectorAll("[data-ed-photo-id]").forEach((row) => {
+            const id = Number(row.dataset.edPhotoId);
+            if (state.edDeleteIds.has(id)) return;
+            const desc = row.querySelector(".ed-p-desc")?.value.trim() || "";
+            const orig = byId.get(id);
+            const changed =
+              !orig ||
+              (orig.title || "") !== sharedTitle ||
+              (orig.event_date || "") !== sharedDate ||
+              (orig.description || "") !== desc ||
+              (orig.teacher_group || "") !== sharedTeacher ||
+              (orig.school_year || "") !== yr;
+            if (changed) {
+              updates.push({
+                id,
+                title: sharedTitle || (orig ? orig.title : ""),
+                event_date: sharedDate,
+                description: desc,
+                school_year: yr,
+                teacher_group: sharedTeacher,
+              });
+            }
+          });
+        });
+      } else {
+        // Case B: Regular zigzag rows
+        $$("#edPhotosList [data-ed-photo-id]").forEach((row) => {
+          const id = Number(row.dataset.edPhotoId);
+          if (state.edDeleteIds.has(id)) return;
+          const title = row.querySelector(".ed-p-title")?.value.trim() || "";
+          const evDate = row.querySelector(".ed-p-date")?.value || "";
+          const desc = row.querySelector(".ed-p-desc")?.value.trim() || "";
+          const orig = byId.get(id);
+          const changed =
+            !orig ||
+            (orig.title || "") !== title ||
+            (orig.event_date || "") !== evDate ||
+            (orig.description || "") !== desc ||
+            (orig.school_year || "") !== yr;
+          if (changed) {
+            updates.push({
+              id,
+              title: title || (orig ? orig.title : ""),
+              event_date: evDate,
+              description: desc,
+              school_year: yr,
+            });
+          }
+        });
+      }
+
+      const deleteIds = Array.from(state.edDeleteIds);
+      if (updates.length || deleteIds.length) {
+        saveBtn.textContent = "Đang lưu thay đổi...";
+        modalProgress.set("activityEditorModal", 70);
+        await apiFetch("/api/photos/batch", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ updates, delete_ids: deleteIds }),
+        });
+      }
+
+      if (uploadedCount || updates.length || deleteIds.length) {
+        modalProgress.set("activityEditorModal", 90);
+        await loadPublicData();
+      }
+      modalProgress.done("activityEditorModal");
       closeModal("activityEditorModal");
-      showToast("Đã lưu toàn bộ chỉnh sửa hoạt động!", "success");
-      await loadPublicData();
-      await loadAdminData();
+      showToast(
+        uploadedCount
+          ? `Đã tải lên ${uploadedCount} ảnh và lưu toàn bộ thay đổi!`
+          : "Đã lưu toàn bộ chỉnh sửa hoạt động!",
+        "success"
+      );
     } catch (err) {
+      modalProgress.fail("activityEditorModal");
+      if (errEl) {
+        errEl.textContent = `Lỗi lưu thay đổi: ${err.message}`;
+        errEl.classList.remove("hidden");
+      }
       showToast(err.message, "error");
+    } finally {
+      saveBtn.disabled = false;
+      saveBtn.textContent = origText;
     }
   });
 
@@ -2595,6 +2965,7 @@ function bindEvents() {
       layout_type: $("#newActLayout").value,
       description: $("#newActDesc").value.trim(),
     };
+    modalProgress.start("activityEditorModal");
     try {
       await apiFetch("/api/activities", {
         method: "POST",
@@ -2602,10 +2973,12 @@ function bindEvents() {
         body: JSON.stringify(payload),
       });
       e.target.reset();
-      showToast(`Đã tạo hoạt động mới: ${payload.name}`, "success");
       await loadPublicData();
+      modalProgress.done("activityEditorModal");
+      showToast(`Đã tạo hoạt động mới: ${payload.name}`, "success");
       openActivityEditor(payload.name);
     } catch (err) {
+      modalProgress.fail("activityEditorModal");
       showToast(err.message, "error");
     }
   });
@@ -2623,11 +2996,12 @@ function bindEvents() {
     openAvatarCropper(file, "profile");
   });
 
-  // Self-service Profile Save (uses cropped circular WebP blob; direct Supabase upload on cloud!)
+  // Self-service Profile Save (with top progress bar + cached auth sync!)
   $("#profileForm").addEventListener("submit", async (e) => {
     e.preventDefault();
     const errEl = $("#profileError");
     errEl.classList.add("hidden");
+    modalProgress.start("profileModal");
     try {
       let res;
       if (state.cloudMode) {
@@ -2659,12 +3033,15 @@ function bindEvents() {
         res = await apiFetch("/api/profile", { method: "POST", body: fd });
       }
       state.user = res.user;
+      cacheAuthUser(state.user);
       state.croppedBlobs.profile = null;
+      await loadPublicData();
+      renderAuthUI();
+      modalProgress.done("profileModal");
       closeModal("profileModal");
       showToast("Đã cập nhật hồ sơ cá nhân!", "success");
-      renderAuthUI();
-      await loadPublicData();
     } catch (err) {
+      modalProgress.fail("profileModal");
       errEl.textContent = err.message;
       errEl.classList.remove("hidden");
     }
@@ -2683,27 +3060,31 @@ function bindEvents() {
       errEl.classList.remove("hidden");
       return;
     }
+    modalProgress.start("passwordModal");
     try {
       await apiFetch("/api/profile/password", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ current_password: cur, new_password: nw }),
       });
+      modalProgress.done("passwordModal");
       closeModal("passwordModal");
       showToast("Đã đổi mật khẩu thành công!", "success");
     } catch (err) {
+      modalProgress.fail("passwordModal");
       errEl.textContent = err.message;
       errEl.classList.remove("hidden");
     }
   });
 
-  // Save Member (Admin — uses cropped circular WebP blob; direct Supabase upload on cloud!)
+  // Save Member (Admin — with top progress bar & parallel refresh!)
   $("#memberForm").addEventListener("submit", async (e) => {
     e.preventDefault();
     const errEl = $("#memberFormError");
     errEl.classList.add("hidden");
     const memberId = $("#memberIdInput").value;
     const endpoint = memberId ? `/api/members/${memberId}` : "/api/members";
+    modalProgress.start("memberModal");
     try {
       let res;
       if (state.cloudMode) {
@@ -2735,6 +3116,8 @@ function bindEvents() {
         res = await apiFetch(endpoint, { method: "POST", body: fd });
       }
       state.croppedBlobs.member = null;
+      await Promise.all([loadPublicData(), loadAdminData()]);
+      modalProgress.done("memberModal");
       closeModal("memberModal");
       if (!memberId && res.created_account) {
         showToast(
@@ -2744,9 +3127,8 @@ function bindEvents() {
       } else {
         showToast("Đã cập nhật thông tin & ảnh giáo viên!", "success");
       }
-      await loadPublicData();
-      await loadAdminData();
     } catch (err) {
+      modalProgress.fail("memberModal");
       errEl.textContent = err.message;
       errEl.classList.remove("hidden");
     }
@@ -2764,16 +3146,19 @@ function bindEvents() {
       title: $("#editUserTitle").value.trim(),
       password: $("#editUserPassword").value,
     };
+    modalProgress.start("editUserModal");
     try {
       await apiFetch(`/api/admin/users/${uid}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
+      await loadAdminData();
+      modalProgress.done("editUserModal");
       closeModal("editUserModal");
       showToast("Đã cập nhật tài khoản thành công!", "success");
-      await loadAdminData();
     } catch (err) {
+      modalProgress.fail("editUserModal");
       errEl.textContent = err.message;
       errEl.classList.remove("hidden");
     }
@@ -2812,13 +3197,14 @@ function bindEvents() {
     });
   }
 
-  // Login submit
+  // Login submit (Item 3: STAY ON CURRENT PAGE after login + cache user for 0ms reload hydration!)
   $("#loginForm").addEventListener("submit", async (e) => {
     e.preventDefault();
     const errEl = $("#loginError");
     errEl.classList.add("hidden");
     const username = $("#loginUsername").value.trim();
     const password = $("#loginPassword").value;
+    modalProgress.start("loginModal");
     try {
       const data = await apiFetch("/api/auth/login", {
         method: "POST",
@@ -2829,17 +3215,21 @@ function bindEvents() {
       state.user = data.user;
       state.editMode = false;
       localStorage.setItem("hls_token", data.token);
+      cacheAuthUser(data.user);
+      modalProgress.done("loginModal");
       closeModal("loginModal");
       $("#loginForm").reset();
       renderAuthUI();
       renderHomeCategoryStrips();
-      renderMembers();
       renderGallery();
-      await loadDocuments();
-      await loadAdminData();
+      // Load private documents & admin data in background without forcing redirect!
+      loadDocuments();
+      if (data.user.role === "admin" && state.currentRoute === "quan-tri") {
+        loadAdminData();
+      }
       showToast(`Đăng nhập thành công (${roleLabel(data.user.role)})`, "success");
-      navigateTo("tai-lieu");
     } catch (err) {
+      modalProgress.fail("loginModal");
       errEl.textContent = err.message;
       errEl.classList.remove("hidden");
     }
@@ -2855,15 +3245,15 @@ function bindEvents() {
     state.editMode = false;
     state.documents = [];
     localStorage.removeItem("hls_token");
+    cacheAuthUser(null);
     $("#accountDropdown").classList.remove("open");
     renderAuthUI();
     renderHomeCategoryStrips();
-    renderMembers();
     renderGallery();
     showToast("Đã đăng xuất khỏi hệ thống.");
   });
 
-  // Upload or Edit document (direct Supabase Storage upload up to 50MB on cloud; multipart on local!)
+  // Upload or Edit document (with top progress bar + fast background refresh!)
   $("#uploadDocForm").addEventListener("submit", async (e) => {
     e.preventDefault();
     const errEl = $("#uploadDocError");
@@ -2874,6 +3264,7 @@ function bindEvents() {
     const origBtnText = submitBtn.textContent;
     submitBtn.disabled = true;
     submitBtn.textContent = "Đang lưu...";
+    modalProgress.start("uploadDocModal", 18);
     try {
       if (state.cloudMode) {
         const payload = {
@@ -2889,7 +3280,9 @@ function bindEvents() {
         const docFile = fileEl && fileEl.files && fileEl.files[0];
         if (docFile) {
           submitBtn.textContent = "Đang tải tệp lên đám mây...";
+          modalProgress.set("uploadDocModal", 42);
           const up = await uploadDirectToSupabase("docs", docFile, docFile.name);
+          modalProgress.set("uploadDocModal", 78);
           payload.file_name = up.fileName;
           payload.file_url = up.publicUrl;
           payload.file_size = up.fileSize;
@@ -2903,12 +3296,13 @@ function bindEvents() {
         const fd = new FormData(e.target);
         await apiFetch(endpoint, { method: "POST", body: fd });
       }
+      await loadDocuments();
+      modalProgress.done("uploadDocModal");
       closeModal("uploadDocModal");
       e.target.reset();
       showToast(docId ? "Đã cập nhật nội dung tài liệu!" : "Đã lưu tài liệu mới vào kho!", "success");
-      await loadDocuments();
-      await loadAdminData();
     } catch (err) {
+      modalProgress.fail("uploadDocModal");
       errEl.textContent = err.message;
       errEl.classList.remove("hidden");
     } finally {
@@ -2991,11 +3385,15 @@ function bindEvents() {
   });
 }
 
-/* -------------------- Init -------------------- */
+/* -------------------- Init (0ms Cached Auth & Overview Hydration + Parallel Fresh Fetch!) -------------------- */
 (async function init() {
   bindEvents();
-  await loadPublicData();
-  await checkSession();
+  // 1. Instant 0ms hydration from localStorage/sessionStorage (eliminates login delay flash!)
+  hydrateCachedAuth();
+  hydrateCachedOverview();
   const initialRoute = window.location.hash.replace(/^#\/?/, "") || "trang-chu";
   navigateTo(initialRoute, false);
+
+  // 2. Refresh live data & verify session in PARALLEL!
+  await Promise.all([loadPublicData(), checkSession()]);
 })();

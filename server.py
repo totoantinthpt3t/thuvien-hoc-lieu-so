@@ -48,7 +48,7 @@ DB_PATH = DATA_DIR / "thuvien.db"
 for d in (DATA_DIR, UPLOAD_PHOTOS_DIR, UPLOAD_DOCS_DIR, UPLOAD_AVATARS_DIR):
     d.mkdir(parents=True, exist_ok=True)
 
-ALLOWED_PHOTO_EXT = {".jpg", ".jpeg", ".png", ".webp", ".gif"}
+ALLOWED_PHOTO_EXT = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".jfif"}
 ALLOWED_DOC_EXT = {
     ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx",
     ".txt", ".md", ".csv", ".zip", ".rar", ".jpg", ".jpeg", ".png", ".webp"
