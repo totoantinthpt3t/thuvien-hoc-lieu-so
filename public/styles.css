@@ -4024,3 +4024,586 @@ body.modal-open {
     grid-template-columns: 1fr;
   }
 }
+
+/* ==========================================================================
+   V27 COMPREHENSIVE MOBILE OPTIMIZATION (Tablets & Phones <= 768px / <= 560px)
+   ========================================================================== */
+
+html,
+body {
+  overflow-x: clip;
+  -webkit-tap-highlight-color: rgba(37, 99, 235, 0.12);
+}
+
+/* Tablet & Mobile (<= 768px) */
+@media (max-width: 768px) {
+  .container {
+    padding: 0 16px;
+  }
+
+  .section {
+    padding: 38px 0;
+  }
+
+  .page-hero-bar {
+    padding: 24px 0 20px;
+  }
+
+  .section-head {
+    gap: 12px;
+    margin-bottom: 20px;
+  }
+
+  .section-title {
+    font-size: clamp(1.32rem, 5.2vw, 1.75rem);
+    line-height: 1.25;
+  }
+
+  .section-subtitle {
+    font-size: 0.9rem;
+  }
+
+  /* Prevent iOS Safari auto-zoom on form focus */
+  .field input,
+  .field select,
+  .field textarea,
+  .search-box input,
+  .ed-shared-date-bar input[type="date"] {
+    font-size: 16px;
+  }
+
+  /* Header & Mobile Nav Drawer */
+  .header-inner {
+    height: 64px;
+    gap: 8px;
+  }
+
+  .brand {
+    gap: 9px;
+    min-width: 0;
+    flex-shrink: 1;
+  }
+
+  .brand-logo {
+    width: 38px;
+    height: 38px;
+  }
+
+  .brand-title {
+    font-size: 0.84rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .header-actions {
+    gap: 7px;
+  }
+
+  .preview-eye-btn {
+    height: 36px;
+    padding: 0 10px;
+    gap: 0;
+  }
+
+  #editModeLabel {
+    display: none;
+  }
+
+  .nav-links {
+    top: 64px;
+    padding: 10px 14px 16px;
+    gap: 4px;
+    max-height: calc(100dvh - 64px);
+    overflow-y: auto;
+  }
+
+  .nav-link {
+    padding: 12px 14px;
+    border-radius: 12px;
+    font-size: 0.94rem;
+    min-height: 44px;
+  }
+
+  .mobile-menu-btn {
+    width: 40px;
+    height: 40px;
+  }
+
+  .account-dropdown {
+    width: min(290px, calc(100vw - 24px));
+    right: -4px;
+  }
+
+  /* Home Hero & Marquee */
+  .hero-section {
+    padding: 24px 0 26px;
+  }
+
+  .hero-grid {
+    gap: 22px;
+  }
+
+  .hero-badge {
+    font-size: 0.74rem;
+    padding: 5px 12px;
+  }
+
+  .hero-title {
+    font-size: clamp(1.62rem, 6.8vw, 2.25rem);
+    margin-bottom: 12px;
+  }
+
+  .hero-desc {
+    font-size: 0.93rem;
+    margin-bottom: 18px;
+  }
+
+  .hero-cta-group {
+    gap: 10px;
+    margin-bottom: 20px;
+  }
+
+  .hero-stats {
+    gap: 8px;
+    max-width: 100%;
+  }
+
+  .stat-chip {
+    padding: 11px 8px;
+    text-align: center;
+  }
+
+  .stat-value {
+    font-size: 1.2rem;
+  }
+
+  .stat-label {
+    font-size: 0.72rem;
+  }
+
+  .hero-slider {
+    aspect-ratio: 16 / 11;
+    border-radius: 18px;
+    border-width: 3px;
+  }
+
+  .hero-slide-overlay {
+    padding: 16px;
+  }
+
+  .slide-tag {
+    font-size: 0.68rem;
+    padding: 3px 9px;
+    margin-bottom: 5px;
+  }
+
+  .slide-caption {
+    font-size: 0.9rem;
+    line-height: 1.35;
+  }
+
+  .slider-arrow {
+    width: 34px;
+    height: 34px;
+  }
+
+  .marquee-viewport::before,
+  .marquee-viewport::after {
+    width: 24px;
+  }
+
+  .marquee-group {
+    gap: 12px;
+    padding-right: 12px;
+  }
+
+  .marquee-card {
+    width: 256px;
+    height: 166px;
+  }
+
+  .marquee-card-cap {
+    padding: 22px 12px 9px;
+  }
+
+  .marquee-card-title {
+    font-size: 0.8rem;
+  }
+
+  /* Warm About on Home */
+  .warm-about-section {
+    padding: 36px 0;
+  }
+
+  .warm-about-card {
+    padding: 20px 18px;
+    border-radius: 20px;
+  }
+
+  .warm-about-grid {
+    gap: 20px;
+  }
+
+  /* Horizontal scrollable filter bars on mobile (Members, Gallery, Admin) */
+  .filter-pills,
+  .admin-tabs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    padding-bottom: 4px;
+    max-width: 100%;
+  }
+
+  .filter-pills::-webkit-scrollbar,
+  .admin-tabs::-webkit-scrollbar {
+    display: none;
+  }
+
+  .filter-pills .pill-btn,
+  .admin-tabs .pill-btn {
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+
+  /* Gallery Zig-zag & Lesson Grids */
+  .zigzag-list {
+    gap: 18px;
+  }
+
+  .zigzag-row {
+    gap: 14px;
+    padding: 14px;
+    border-radius: 16px;
+  }
+
+  .zigzag-title {
+    font-size: 1.08rem;
+    margin-bottom: 8px;
+  }
+
+  .zigzag-desc {
+    font-size: 0.9rem;
+    line-height: 1.65;
+  }
+
+  .lesson-teacher-block {
+    padding: 16px;
+    border-radius: 16px;
+  }
+
+  .lesson-photos-grid {
+    grid-template-columns: repeat(2, 1fr);
+    gap: 10px;
+  }
+
+  .bottom-photo-pair-row {
+    padding: 12px;
+    border-radius: 16px;
+    gap: 12px;
+  }
+
+  /* Kho học liệu on mobile */
+  .doc-tree-sidebar {
+    padding: 12px 10px;
+    border-radius: 14px;
+  }
+
+  .doc-breadcrumb-bar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    margin-bottom: 14px;
+  }
+
+  .doc-breadcrumb-bar .search-box {
+    max-width: 100% !important;
+    width: 100%;
+  }
+
+  .doc-ktdg-subbar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    margin-bottom: 14px;
+  }
+
+  .doc-ktdg-left {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+
+  .ktdg-type-btn {
+    justify-content: center;
+    padding: 9px 10px;
+    font-size: 0.82rem;
+    gap: 6px;
+  }
+
+  .doc-ktdg-right {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    width: 100%;
+  }
+
+  .ktdg-sub-btn {
+    text-align: center;
+    padding: 8px 10px;
+    font-size: 0.82rem;
+  }
+
+  /* Admin Panel on mobile */
+  .admin-panel {
+    padding: 16px 14px;
+    border-radius: 16px;
+  }
+
+  .table-scroll {
+    -webkit-overflow-scrolling: touch;
+    margin: 0 -4px;
+    padding: 0 4px 6px;
+  }
+
+  .admin-table th,
+  .admin-table td {
+    padding: 10px 10px;
+    font-size: 0.84rem;
+    white-space: nowrap;
+  }
+
+  /* Modals on mobile */
+  .modal-backdrop {
+    padding: 10px;
+    align-items: flex-end;
+  }
+
+  .modal-box {
+    max-height: calc(100dvh - 20px);
+    border-radius: 16px;
+  }
+
+  .modal-head {
+    padding: 14px 16px;
+  }
+
+  .modal-head h3 {
+    font-size: 1rem;
+  }
+
+  .modal-body {
+    padding: 16px;
+  }
+
+  .modal-foot {
+    padding: 12px 16px calc(12px + env(safe-area-inset-bottom, 0px));
+    gap: 8px;
+  }
+
+  .editor-tabs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .editor-tabs::-webkit-scrollbar {
+    display: none;
+  }
+
+  .editor-photo-row,
+  .ed-lesson-subrow {
+    grid-template-columns: 72px 1fr;
+    gap: 10px;
+    padding: 10px;
+  }
+
+  .editor-photo-thumb,
+  .ed-lesson-subthumb {
+    width: 72px;
+    height: 54px;
+  }
+
+  .editor-photo-row > :nth-child(3),
+  .ed-lesson-subrow > :nth-child(3) {
+    grid-column: 1 / -1;
+    justify-self: end;
+  }
+
+  .activity-manage-row {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  /* Lightbox on mobile */
+  .lightbox {
+    padding: 58px 12px 24px;
+  }
+
+  .lightbox-close {
+    top: 12px;
+    right: 12px;
+    width: 40px;
+    height: 40px;
+  }
+
+  .lightbox-nav {
+    width: 38px;
+    height: 38px;
+    top: auto;
+    bottom: 18px;
+    transform: none;
+  }
+
+  .lightbox-prev { left: 18px; }
+  .lightbox-next { right: 18px; }
+
+  .lightbox-meta {
+    margin-top: 12px;
+    padding: 0 44px;
+  }
+
+  .lightbox-meta h4 {
+    font-size: 0.92rem;
+  }
+
+  .lightbox-meta p {
+    font-size: 0.8rem;
+  }
+
+  /* Toast centered above bottom safe area */
+  .toast-container {
+    left: 12px;
+    right: 12px;
+    bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+    align-items: center;
+  }
+
+  .toast {
+    width: 100%;
+    max-width: 420px;
+  }
+
+  /* Footer */
+  .site-footer {
+    padding-top: 40px;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+
+  .footer-grid {
+    gap: 24px;
+    padding-bottom: 28px;
+  }
+}
+
+/* Compact Phones (<= 560px) */
+@media (max-width: 560px) {
+  .brand-title {
+    font-size: 0.78rem;
+    letter-spacing: 0;
+  }
+
+  #openLoginBtn {
+    padding: 7px 11px;
+    font-size: 0.8rem;
+  }
+
+  #openLoginBtn svg {
+    display: none;
+  }
+
+  /* Keep Teacher cards sleek horizontal rows on mobile (faster scanning, less wasted vertical space!) */
+  .member-card,
+  .roster-member-item {
+    flex-direction: row;
+    text-align: left;
+    align-items: center;
+    gap: 14px;
+    padding: 18px 14px 16px;
+  }
+
+  .member-card {
+    padding-top: 26px;
+  }
+
+  .member-card .member-avatar-ring {
+    width: 78px;
+    height: 78px;
+  }
+
+  .roster-member-item .member-avatar-ring {
+    width: 66px;
+    height: 66px;
+  }
+
+  .member-name {
+    font-size: 1rem;
+  }
+
+  .member-role-chip {
+    align-self: flex-start;
+  }
+
+  .member-spec-row {
+    justify-content: flex-start;
+    font-size: 0.82rem;
+  }
+
+  /* Document cards stack cleanly with full-width primary action */
+  .doc-item {
+    flex-direction: column;
+    align-items: stretch;
+    padding: 15px 16px;
+    gap: 12px;
+  }
+
+  .doc-main {
+    min-width: 0;
+  }
+
+  .doc-title {
+    font-size: 0.96rem;
+    line-height: 1.38;
+  }
+
+  .doc-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+
+  .doc-actions .btn-primary {
+    flex: 1;
+    justify-content: center;
+    min-height: 40px;
+  }
+
+  /* Segmented pickers in modals fit cleanly on 2 columns */
+  .seg-options {
+    grid-template-columns: repeat(2, 1fr);
+  }
+
+  /* Modal footer buttons balanced */
+  .modal-foot {
+    flex-wrap: wrap;
+  }
+
+  .modal-foot .btn-modal-primary {
+    flex: 1;
+    text-align: center;
+  }
+
+  /* Storage modal on narrow phone */
+  .storage-db-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+
+  /* Avatar Cropper fits even 360px phones */
+  .crop-viewport {
+    width: 240px;
+    height: 240px;
+  }
+
+  .crop-circle-mask {
+    width: 192px;
+    height: 192px;
+  }
+}

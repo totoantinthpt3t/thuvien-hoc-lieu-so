@@ -2062,6 +2062,13 @@ function renderDocFolderTree() {
       state.docTreeYear = yr;
       state.docTreeCat = cat;
       renderDocuments();
+      if (window.innerWidth <= 960 && cat !== "all") {
+        const pane = $(".doc-workspace-pane");
+        if (pane) {
+          const top = pane.getBoundingClientRect().top + window.scrollY - 76;
+          window.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
+        }
+      }
     });
   });
 }
@@ -2457,14 +2464,14 @@ function openAvatarCropper(file, targetKind) {
   reader.onload = () => {
     const imgEl = $("#cropSourceImg");
     imgEl.onload = () => {
-      const vpSize = 280;
-      const circleDia = 224;
+      const circleDia = window.innerWidth <= 560 ? 192 : 224;
       const nw = imgEl.naturalWidth || 300;
       const nh = imgEl.naturalHeight || 300;
       const baseScale = Math.max(circleDia / nw, circleDia / nh);
       state.cropper = {
         target: targetKind,
         img: imgEl,
+        circleDia,
         scale: baseScale,
         minScale: baseScale,
         x: 0,
@@ -2641,7 +2648,7 @@ function applyCroppedAvatar() {
   const c = state.cropper;
   if (!c.img || !c.target) return;
   const outSize = 640;
-  const circleDia = 224;
+  const circleDia = c.circleDia || 224;
   const ratio = outSize / circleDia;
   const canvas = document.createElement("canvas");
   canvas.width = outSize;
@@ -2772,17 +2779,71 @@ function bindEvents() {
     if (!e.target.closest("#avatarMenuWrap")) {
       $("#accountDropdown").classList.remove("open");
     }
+    // Close mobile nav drawer when tapping outside
+    if (!e.target.closest("#navLinks") && !e.target.closest("#mobileMenuBtn")) {
+      $("#navLinks").classList.remove("mobile-open");
+    }
   });
 
-  $("#mobileMenuBtn").addEventListener("click", () => {
+  $("#mobileMenuBtn").addEventListener("click", (e) => {
+    e.stopPropagation();
+    $("#accountDropdown").classList.remove("open");
     $("#navLinks").classList.toggle("mobile-open");
   });
 
   // Avatar Dropdown toggle
   $("#avatarTriggerBtn").addEventListener("click", (e) => {
     e.stopPropagation();
+    $("#navLinks").classList.remove("mobile-open");
     $("#accountDropdown").classList.toggle("open");
   });
+
+  // Touch swipe helper for Hero Slider & Photo Lightbox on mobile
+  function attachHorizontalSwipe(el, onSwipeLeft, onSwipeRight) {
+    if (!el) return;
+    let sx = 0;
+    let sy = 0;
+    let tracking = false;
+    el.addEventListener(
+      "touchstart",
+      (e) => {
+        if (!e.touches || e.touches.length !== 1) return;
+        sx = e.touches[0].clientX;
+        sy = e.touches[0].clientY;
+        tracking = true;
+      },
+      { passive: true }
+    );
+    el.addEventListener(
+      "touchend",
+      (e) => {
+        if (!tracking || !e.changedTouches || !e.changedTouches.length) return;
+        tracking = false;
+        const dx = e.changedTouches[0].clientX - sx;
+        const dy = e.changedTouches[0].clientY - sy;
+        if (Math.abs(dx) > 42 && Math.abs(dx) > Math.abs(dy) * 1.25) {
+          if (dx < 0) onSwipeLeft();
+          else onSwipeRight();
+        }
+      },
+      { passive: true }
+    );
+  }
+
+  attachHorizontalSwipe(
+    $("#heroSlider"),
+    () => $("#heroNextBtn")?.click(),
+    () => $("#heroPrevBtn")?.click()
+  );
+  attachHorizontalSwipe(
+    $("#lightbox"),
+    () => {
+      if (state.lightboxList.length > 1) $("#lightboxNext")?.click();
+    },
+    () => {
+      if (state.lightboxList.length > 1) $("#lightboxPrev")?.click();
+    }
+  );
   $("#ddProfileBtn").addEventListener("click", openProfileModal);
   $("#ddPasswordBtn").addEventListener("click", () => {
     $("#passwordForm").reset();
