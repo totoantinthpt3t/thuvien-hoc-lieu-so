@@ -184,6 +184,7 @@ function navigateTo(route, updateHash = true) {
     requestAnimationFrame(recalcAllStripShifts);
   }
   if (route === "quan-tri" && isAdminUser()) {
+    renderAdminPanel();
     loadAdminData();
   }
   if (route === "tai-lieu" && state.user && !state.documents.length) {
@@ -2630,7 +2631,7 @@ async function checkSession() {
   if (state.user) {
     // Load documents & admin data in parallel without blocking initial paint!
     const bgTasks = [loadDocuments()];
-    if (state.user.role === "admin" && state.currentRoute === "quan-tri") {
+    if (state.user.role === "admin") {
       bgTasks.push(loadAdminData());
     }
     await Promise.all(bgTasks);
