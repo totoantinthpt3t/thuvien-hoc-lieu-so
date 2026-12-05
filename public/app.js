@@ -1928,7 +1928,6 @@ function openDocModal(docId = null) {
     renderDocCategorySegs(d.category || defaultCat);
     $("#docTitleInput").value = d.title || "";
     populateSchoolYearSelect($("#docYearInput"), d.school_year || state.realtime.current_school_year);
-    $("#docDateInput").value = d.doc_date || "";
     $("#docSummaryInput").value = d.summary || "";
     $("#docContentInput").value = d.content || "";
     state.docEditExistingFiles = getDocFiles(d).map((f) => ({ ...f }));
@@ -1941,7 +1940,6 @@ function openDocModal(docId = null) {
       $("#docYearInput"),
       state.docTreeYear !== "all" ? state.docTreeYear : state.realtime.current_school_year
     );
-    $("#docDateInput").value = new Date().toISOString().slice(0, 10);
   }
 
   renderDocModalFileList(docId);
@@ -2070,6 +2068,7 @@ function renderDocuments() {
               ${docFiles.length > 1 ? `<span class="badge badge-files">${docFiles.length} tệp</span>` : ""}
             </div>
             <h4 class="doc-title" data-open-doc="${d.id}">${escapeHtml(d.title)}</h4>
+            ${d.summary ? `<p class="doc-summary">${escapeHtml(d.summary)}</p>` : ""}
           </div>
           <div class="doc-actions">
             <a class="btn btn-primary btn-sm" href="/doc-viewer/${d.id}" target="_blank" rel="noopener">Xem tài liệu</a>
@@ -2119,7 +2118,6 @@ function openDocDetail(docId) {
   `;
   $("#detailDocTitle").textContent = d.title;
   $("#detailDocMeta").innerHTML = `
-    <span>Ngày ban hành: <strong>${formatDateVN(d.doc_date)}</strong></span>
     <span>Năm học: <strong>${escapeHtml(d.school_year || state.realtime.current_school_year)}</strong></span>
     <span>Người đăng: <strong>${escapeHtml(d.uploaded_by_name)}</strong></span>
   `;
@@ -3484,7 +3482,6 @@ function bindEvents() {
           category: $("#docCategoryInput").value,
           title: $("#docTitleInput").value.trim(),
           school_year: $("#docYearInput").value,
-          doc_date: $("#docDateInput").value,
           summary: $("#docSummaryInput").value.trim(),
           content: $("#docContentInput").value.trim(),
           files: finalFiles,
@@ -3499,7 +3496,6 @@ function bindEvents() {
         fd.append("category", $("#docCategoryInput").value);
         fd.append("title", $("#docTitleInput").value.trim());
         fd.append("school_year", $("#docYearInput").value);
-        fd.append("doc_date", $("#docDateInput").value);
         fd.append("summary", $("#docSummaryInput").value.trim());
         fd.append("content", $("#docContentInput").value.trim());
         fd.append("existing_files", JSON.stringify(existingFiles));

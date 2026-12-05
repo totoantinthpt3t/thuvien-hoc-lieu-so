@@ -1890,7 +1890,7 @@ button, input, select, textarea {
 }
 
 .doc-summary {
-  margin: 0 0 8px;
+  margin: 6px 0 0;
   font-size: 0.87rem;
   color: var(--text-secondary);
 }

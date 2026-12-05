@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/styles.css?v=21" />
+  <link rel="stylesheet" href="/styles.css?v=24" />
 </head>
 <body>
   <!-- ==================== HEADER ==================== -->
@@ -791,15 +791,9 @@
             <input name="title" id="docTitleInput" required placeholder="VD: Biên bản họp tổ chuyên môn tháng 12..." />
           </div>
 
-          <div class="form-row-2">
-            <div class="field">
-              <label>Năm học *</label>
-              <select name="school_year" id="docYearInput" required></select>
-            </div>
-            <div class="field">
-              <label>Ngày ban hành</label>
-              <input name="doc_date" type="date" id="docDateInput" />
-            </div>
+          <div class="field">
+            <label>Năm học *</label>
+            <select name="school_year" id="docYearInput" required></select>
           </div>
 
           <div class="field">
@@ -810,8 +804,8 @@
           <div id="docCurrentFileBar" class="doc-file-preview-list hidden"></div>
 
           <div class="field">
-            <label>Tóm tắt ngắn</label>
-            <input name="summary" id="docSummaryInput" placeholder="Mô tả ngắn gọn nội dung tài liệu..." />
+            <label>Ghi chú ngắn</label>
+            <input name="summary" id="docSummaryInput" placeholder="Ghi chú ngắn gọn hiển thị ngay dưới tiêu đề tài liệu..." />
           </div>
 
           <div class="field">
@@ -1051,6 +1045,6 @@
 
   <div class="toast-container" id="toastContainer"></div>
 
-  <script src="/app.js?v=23"></script>
+  <script src="/app.js?v=24"></script>
 </body>
 </html>
