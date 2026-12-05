@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/styles.css?v=28" />
+  <link rel="stylesheet" href="/styles.css?v=29" />
 </head>
 <body>
   <!-- ==================== HEADER ==================== -->
@@ -324,7 +324,7 @@
               </div>
               <div class="table-scroll">
                 <table class="admin-table">
-                  <thead><tr><th>Giáo viên</th><th>Chức vụ</th><th>Môn dạy</th><th>Học vị</th><th>Thao tác</th></tr></thead>
+                  <thead><tr><th>Giáo viên</th><th>Chức vụ</th><th>Môn dạy</th><th>Học vị</th><th>Năm vào ngành</th><th>Thao tác</th></tr></thead>
                   <tbody id="adminMembersTbody"></tbody>
                 </table>
               </div>
@@ -517,9 +517,15 @@
             </div>
           </div>
 
-          <div class="field">
-            <label>Email</label>
-            <input id="profileEmail" name="email" type="email" placeholder="email@truong.edu.vn" />
+          <div class="form-row-2">
+            <div class="field" id="profileJoinYearField">
+              <label>Năm vào ngành</label>
+              <input id="profileJoinYear" name="join_year" type="text" inputmode="numeric" maxlength="10" placeholder="VD: 2015" />
+            </div>
+            <div class="field">
+              <label>Email</label>
+              <input id="profileEmail" name="email" type="email" placeholder="email@truong.edu.vn" />
+            </div>
           </div>
 
           <div class="field" id="profileBioField">
@@ -723,6 +729,11 @@
               <label>Học vị (có thể bỏ trống)</label>
               <input id="memberQualification" name="qualification" type="text" placeholder="VD: Cử nhân, Thạc sĩ, Tiến sĩ..." />
             </div>
+          </div>
+
+          <div class="field">
+            <label>Năm vào ngành (có thể bỏ trống)</label>
+            <input id="memberJoinYear" name="join_year" type="text" inputmode="numeric" maxlength="10" placeholder="VD: 2015" />
           </div>
 
           <div class="field">
@@ -1057,6 +1068,29 @@
     </div>
   </div>
 
+  <!-- ==================== MODAL: HOME ACTIVITIES ORDER & VISIBILITY (Admin) ==================== -->
+  <div class="modal-backdrop" id="homeActivitiesModal">
+    <div class="modal-box modal-lg">
+      <div class="modal-head">
+        <h3>Sắp xếp &amp; Ẩn/Hiện hoạt động trên Trang chủ</h3>
+        <button class="icon-close-btn" data-close-modal="homeActivitiesModal" aria-label="Đóng">✕</button>
+      </div>
+      <div class="modal-body" style="display:flex; flex-direction:column; gap:12px;">
+        <p style="margin:0; font-size:0.86rem; color:var(--text-secondary);">
+          Thứ tự và trạng thái ẩn/hiện dưới đây <strong>chỉ áp dụng riêng cho Trang chủ</strong>, không ảnh hưởng đến thứ tự hay số lượng hoạt động trong tab <strong>Ảnh hoạt động</strong>.
+        </p>
+        <div id="homeActOrderList" class="home-act-order-list"></div>
+      </div>
+      <div class="modal-foot" style="justify-content:space-between; flex-wrap:wrap; gap:10px;">
+        <button type="button" class="btn-modal-cancel" id="homeActOpenFullEditorBtn" style="font-size:0.82rem;">Quản lý ảnh &amp; danh mục...</button>
+        <div style="display:flex; gap:10px; align-items:center;">
+          <button type="button" class="btn-modal-cancel" data-close-modal="homeActivitiesModal">Hủy</button>
+          <button type="button" class="btn-modal-primary" id="saveHomeActOrderBtn">Lưu bố cục Trang chủ</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- ==================== LIGHTBOX ==================== -->
   <div class="lightbox-backdrop" id="lightbox">
     <button class="lightbox-close" id="lightboxClose" aria-label="Đóng">✕</button>
@@ -1077,6 +1111,6 @@
 
   <div class="toast-container" id="toastContainer"></div>
 
-  <script src="/app.js?v=28"></script>
+  <script src="/app.js?v=29"></script>
 </body>
 </html>

@@ -668,6 +668,32 @@ def log_action(conn: sqlite3.Connection, user: dict, action: str, detail: str = 
     )
 
 
+def get_join_years_map(conn) -> dict:
+    row = conn.execute("SELECT value FROM settings WHERE key = 'member_join_years'").fetchone()
+    if not row or not row["value"]:
+        return {}
+    try:
+        obj = json.loads(row["value"])
+        return obj if isinstance(obj, dict) else {}
+    except Exception:
+        return {}
+
+
+def set_member_join_year(conn, member_id, join_year: str) -> str:
+    m = get_join_years_map(conn)
+    key = str(member_id)
+    val = (join_year or "").strip()
+    if val:
+        m[key] = val
+    else:
+        m.pop(key, None)
+    conn.execute(
+        "INSERT INTO settings(key, value) VALUES ('member_join_years', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        (json.dumps(m, ensure_ascii=False),),
+    )
+    return val
+
+
 def parse_doc_files(doc: dict) -> list:
     if not doc:
         return []
@@ -886,8 +912,15 @@ class AppHandler(BaseHTTPRequestHandler):
             """,
             (token,),
         ).fetchone()
+        if not row:
+            conn.close()
+            return None
+        u = dict(row)
+        if u.get("member_id"):
+            jy_map = get_join_years_map(conn)
+            u["join_year"] = jy_map.get(str(u["member_id"]), "")
         conn.close()
-        return dict(row) if row else None
+        return u
 
     def read_json_body(self):
         length = int(self.headers.get("Content-Length", "0"))
@@ -982,10 +1015,12 @@ class AppHandler(BaseHTTPRequestHandler):
                 dict(r)
                 for r in conn.execute("SELECT * FROM doc_folders ORDER BY sort_order ASC, id ASC").fetchall()
             ]
-            members = [
-                dict(r)
-                for r in conn.execute("SELECT * FROM members ORDER BY role_rank ASC, id ASC").fetchall()
-            ]
+            jy_map = get_join_years_map(conn)
+            members = []
+            for r in conn.execute("SELECT * FROM members ORDER BY role_rank ASC, id ASC").fetchall():
+                md = dict(r)
+                md["join_year"] = jy_map.get(str(md["id"]), "")
+                members.append(md)
             photos = [
                 dict(r)
                 for r in conn.execute("SELECT * FROM photos ORDER BY school_year DESC, event_date DESC, id ASC").fetchall()
@@ -1235,6 +1270,8 @@ class AppHandler(BaseHTTPRequestHandler):
                             user["member_id"],
                         ),
                     )
+                    if "join_year" in fields:
+                        set_member_join_year(conn, user["member_id"], fields.get("join_year"))
             log_action(conn, user, "Cập nhật hồ sơ cá nhân", full_name)
             conn.commit()
             updated_user = dict(
@@ -1248,6 +1285,8 @@ class AppHandler(BaseHTTPRequestHandler):
                     (user["id"],),
                 ).fetchone()
             )
+            if updated_user.get("member_id"):
+                updated_user["join_year"] = get_join_years_map(conn).get(str(updated_user["member_id"]), "")
             conn.close()
             self.send_json({"user": updated_user})
             return
@@ -1799,6 +1838,7 @@ class AppHandler(BaseHTTPRequestHandler):
                 (full_name, position, rank, subject, qualification, bio, email, avatar_url, color, now_iso()),
             )
             mid = cur.lastrowid
+            saved_jy = set_member_join_year(conn, mid, fields.get("join_year")) if "join_year" in fields else ""
 
             existing_usernames = {r["username"].lower() for r in conn.execute("SELECT username FROM users").fetchall()}
             uname = make_teacher_username(full_name, existing_usernames)
@@ -1812,6 +1852,7 @@ class AppHandler(BaseHTTPRequestHandler):
             log_action(conn, user, "Thêm giáo viên & tài khoản", f"{full_name} -> TK: {uname} / 12345")
             conn.commit()
             row = dict(conn.execute("SELECT * FROM members WHERE id = ?", (mid,)).fetchone())
+            row["join_year"] = saved_jy
             conn.close()
             self.send_json(
                 {"member": row, "created_account": {"username": uname, "password": "12345"}},
@@ -1878,9 +1919,11 @@ class AppHandler(BaseHTTPRequestHandler):
                 (full_name, position, rank, subject, qualification, bio, avatar_url, mid),
             )
             conn.execute("UPDATE users SET full_name = ?, title = ? WHERE member_id = ?", (full_name, position, mid))
+            saved_jy = set_member_join_year(conn, mid, fields.get("join_year")) if "join_year" in fields else get_join_years_map(conn).get(str(mid), "")
             log_action(conn, user, "Cập nhật thông tin GV", full_name)
             conn.commit()
             row = dict(conn.execute("SELECT * FROM members WHERE id = ?", (mid,)).fetchone())
+            row["join_year"] = saved_jy
             conn.close()
             self.send_json({"member": row})
             return
@@ -1997,7 +2040,7 @@ class AppHandler(BaseHTTPRequestHandler):
             allowed_keys = {
                 "department_name", "school_name", "slogan", "address", "phone", "email",
                 "intro", "about_page_intro", "hero_desc", "about_quote", "about_photo_url",
-                "hero_photo_ids",
+                "hero_photo_ids", "home_activities_config",
             }
             conn = get_db()
             for k, v in data.items():

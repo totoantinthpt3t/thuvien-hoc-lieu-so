@@ -462,14 +462,111 @@ function startSlideAutoplay(count) {
   }, 4500);
 }
 
+/* -------------------- Home Activities Order & Visibility (Independent of Ảnh hoạt động tab!) -------------------- */
+function getHomeActivitiesConfig() {
+  const defaultOrdered = [...state.activities].sort(
+    (a, b) => (a.sort_order || 10) - (b.sort_order || 10) || a.id - b.id
+  );
+  const byName = new Map(defaultOrdered.map((a) => [a.name, a]));
+  let saved = [];
+  try {
+    const raw = state.settings.home_activities_config;
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) saved = parsed;
+    }
+  } catch {}
+
+  const seen = new Set();
+  const result = [];
+  for (const item of saved) {
+    const name = typeof item === "string" ? item : item && item.name;
+    if (!name || seen.has(name) || !byName.has(name)) continue;
+    seen.add(name);
+    result.push({
+      act: byName.get(name),
+      visible: typeof item === "object" && item !== null ? item.visible !== false : true,
+    });
+  }
+  for (const act of defaultOrdered) {
+    if (!seen.has(act.name)) {
+      result.push({ act, visible: true });
+    }
+  }
+  return result;
+}
+
+let _homeActDraft = [];
+
+function renderHomeActivitiesModalList() {
+  const listEl = $("#homeActOrderList");
+  if (!listEl) return;
+  if (!_homeActDraft.length) {
+    listEl.innerHTML = `<div class="empty-state-box">Chưa có hoạt động nào.</div>`;
+    return;
+  }
+  const total = _homeActDraft.length;
+  listEl.innerHTML = _homeActDraft
+    .map((item, idx) => {
+      const cnt = state.photos.filter((p) => p.category === item.name).length;
+      const isVis = item.visible !== false;
+      return `
+        <div class="home-act-order-row ${isVis ? "" : "is-hidden-home"}">
+          <div class="home-act-order-left">
+            <div class="reorder-btns">
+              <button type="button" class="reorder-btn" data-home-act-move="${idx}" data-dir="-1" ${idx === 0 ? "disabled" : ""} title="Đưa lên">▲</button>
+              <button type="button" class="reorder-btn" data-home-act-move="${idx}" data-dir="1" ${idx === total - 1 ? "disabled" : ""} title="Đưa xuống">▼</button>
+            </div>
+            <div class="home-act-order-info">
+              <div class="home-act-order-name">${escapeHtml(item.name)}</div>
+              <div class="home-act-order-meta">${cnt} ảnh • ${isVis ? "Đang hiển thị trên Trang chủ" : "Đã ẩn khỏi Trang chủ"}</div>
+            </div>
+          </div>
+          <button type="button" class="home-act-vis-btn ${isVis ? "" : "is-off"}" data-home-act-vis="${idx}">
+            ${isVis ? "Đang hiện" : "Đã ẩn"}
+          </button>
+        </div>
+      `;
+    })
+    .join("");
+
+  listEl.querySelectorAll("[data-home-act-move]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const i = Number(btn.dataset.homeActMove);
+      const dir = Number(btn.dataset.dir);
+      const j = i + dir;
+      if (j < 0 || j >= _homeActDraft.length) return;
+      [_homeActDraft[i], _homeActDraft[j]] = [_homeActDraft[j], _homeActDraft[i]];
+      renderHomeActivitiesModalList();
+    });
+  });
+
+  listEl.querySelectorAll("[data-home-act-vis]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const i = Number(btn.dataset.homeActVis);
+      _homeActDraft[i].visible = !(_homeActDraft[i].visible !== false);
+      renderHomeActivitiesModalList();
+    });
+  });
+}
+
+function openHomeActivitiesModal() {
+  _homeActDraft = getHomeActivitiesConfig().map((x) => ({
+    name: x.act.name,
+    visible: x.visible,
+  }));
+  renderHomeActivitiesModalList();
+  openModal("homeActivitiesModal");
+}
+
 /* -------------------- Render: Home Activity Strips (Smart Static Layout for <=3 photos, Marquee for >=4) -------------------- */
 function renderHomeCategoryStrips() {
   const container = $("#homeCategoryStrips");
   const showAdminEdit = isHomeEditMode();
 
-  const ordered = [...state.activities].sort(
-    (a, b) => (a.sort_order || 10) - (b.sort_order || 10) || a.id - b.id
-  );
+  const ordered = getHomeActivitiesConfig()
+    .filter((item) => item.visible)
+    .map((item) => item.act);
 
   container.innerHTML = ordered
     .map((act, sIdx) => {
@@ -681,10 +778,13 @@ function buildMemberInnerHtml(m, showInlineRoleChip = false) {
     : `<div class="member-avatar-initials" style="background:${escapeHtml(m.avatar_color || "#0b2c54")}">${escapeHtml(getInitials(m.full_name))}</div>`;
 
   const qualText = (m.qualification || "").trim();
+  const joinYearText = (m.join_year || "").trim();
   const bioText = (m.bio || "").trim();
+  const isIt = String(m.subject || "").toLowerCase().includes("tin");
+  const extraCount = (qualText ? 1 : 0) + (joinYearText ? 1 : 0);
   const specsClasses = [
     "member-specs-horizontal",
-    !qualText ? "single-spec" : "",
+    extraCount === 0 ? "single-spec" : "",
     !bioText ? "no-bio" : "",
   ]
     .filter(Boolean)
@@ -700,13 +800,21 @@ function buildMemberInnerHtml(m, showInlineRoleChip = false) {
       <div class="${specsClasses}">
         <div class="member-spec-row">
           <span class="member-spec-key">Môn dạy</span>
-          <span class="member-spec-val">${escapeHtml(m.subject)}</span>
+          <span class="member-spec-val"><span class="member-subject-pill ${isIt ? "is-it" : ""}">${escapeHtml(m.subject)}</span></span>
         </div>
         ${
           qualText
             ? `<div class="member-spec-row">
                  <span class="member-spec-key">Học vị</span>
                  <span class="member-spec-val">${escapeHtml(qualText)}</span>
+               </div>`
+            : ""
+        }
+        ${
+          joinYearText
+            ? `<div class="member-spec-row">
+                 <span class="member-spec-key">Vào ngành</span>
+                 <span class="member-spec-val member-year-val">${escapeHtml(joinYearText)}</span>
                </div>`
             : ""
         }
@@ -814,6 +922,7 @@ function openMemberModal(memberId = null) {
     $("#memberPosition").value = m.position || "Tổ viên";
     $("#memberSubject").value = m.subject || "";
     $("#memberQualification").value = m.qualification || "";
+    $("#memberJoinYear").value = m.join_year || "";
     $("#memberBio").value = m.bio || "";
     if (m.avatar_url) {
       preview.innerHTML = `<img src="${m.avatar_url}" alt="" />`;
@@ -1678,11 +1787,13 @@ function openProfileModal() {
   const isLinkedMember = !!u.member_id;
   $("#profileAvatarBox").classList.toggle("hidden", !isLinkedMember);
   $("#profileTeacherFields").classList.toggle("hidden", !isLinkedMember);
+  $("#profileJoinYearField")?.classList.toggle("hidden", !isLinkedMember);
   $("#profileBioField").classList.toggle("hidden", !isLinkedMember);
 
   if (isLinkedMember) {
     $("#profileSubject").value = u.subject || "";
     $("#profileQualification").value = u.qualification || "";
+    if ($("#profileJoinYear")) $("#profileJoinYear").value = u.join_year || "";
     $("#profileBio").value = u.bio || "";
     const prev = $("#profileAvatarPreview");
     const delBtn = $("#profileDeleteAvatarBtn");
@@ -2290,6 +2401,7 @@ function renderAdminPanel() {
           <td>${escapeHtml(m.position)}</td>
           <td>${escapeHtml(m.subject)}</td>
           <td>${escapeHtml(m.qualification || "-")}</td>
+          <td>${escapeHtml(m.join_year || "-")}</td>
           <td>
             <div class="tbl-actions">
               <button type="button" class="tbl-icon-btn" data-admin-edit-member="${m.id}" title="Chỉnh sửa thông tin & ảnh" aria-label="Chỉnh sửa">${ICON_PENCIL}</button>
@@ -2941,7 +3053,34 @@ function bindEvents() {
   // Homepage Editor modal triggers & save
   $("#openHomeEditorBtn").addEventListener("click", openHomeEditorModal);
   $("#openHomeAboutEditorBtn").addEventListener("click", openHomeEditorModal);
-  $("#homeOpenActivityEditorBtn").addEventListener("click", () => openActivityEditor());
+  $("#homeOpenActivityEditorBtn").addEventListener("click", openHomeActivitiesModal);
+  $("#homeActOpenFullEditorBtn")?.addEventListener("click", () => {
+    closeModal("homeActivitiesModal");
+    openActivityEditor();
+  });
+  $("#saveHomeActOrderBtn")?.addEventListener("click", async () => {
+    const btn = $("#saveHomeActOrderBtn");
+    btn.disabled = true;
+    modalProgress.start("homeActivitiesModal");
+    try {
+      const cfg = JSON.stringify(_homeActDraft);
+      const res = await apiFetch("/api/admin/settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ home_activities_config: cfg }),
+      });
+      state.settings = res.settings;
+      renderHomeCategoryStrips();
+      modalProgress.done("homeActivitiesModal");
+      closeModal("homeActivitiesModal");
+      showToast("Đã lưu thứ tự & ẩn/hiện hoạt động trên Trang chủ!", "success");
+    } catch (err) {
+      modalProgress.fail("homeActivitiesModal");
+      showToast(err.message, "error");
+    } finally {
+      btn.disabled = false;
+    }
+  });
   $("#homeEditorForm").addEventListener("submit", async (e) => {
     e.preventDefault();
     const payload = Object.fromEntries(new FormData(e.target).entries());
@@ -3368,6 +3507,7 @@ function bindEvents() {
           full_name: $("#profileFullName").value.trim(),
           subject: $("#profileSubject").value.trim(),
           qualification: $("#profileQualification").value.trim(),
+          join_year: ($("#profileJoinYear")?.value || "").trim(),
           email: $("#profileEmail").value.trim(),
           bio: $("#profileBio").value.trim(),
           clear_avatar: $("#profileClearAvatar").value === "1",
@@ -3452,6 +3592,7 @@ function bindEvents() {
           position: $("#memberPosition").value,
           subject: $("#memberSubject").value.trim(),
           qualification: $("#memberQualification").value.trim(),
+          join_year: ($("#memberJoinYear")?.value || "").trim(),
           bio: $("#memberBio").value.trim(),
           clear_avatar: $("#memberClearAvatar").value === "1",
         };

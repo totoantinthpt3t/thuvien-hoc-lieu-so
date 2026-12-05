@@ -1305,25 +1305,49 @@ button, input, select, textarea {
 
 .member-spec-row {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 10px;
   font-size: 0.84rem;
-  line-height: 1.4;
+  line-height: 1.45;
 }
 
 .member-spec-key {
-  flex: 0 0 66px;
-  font-size: 0.7rem;
+  flex: 0 0 84px;
+  font-size: 0.69rem;
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.04em;
   color: var(--text-muted);
+  white-space: nowrap;
 }
 
 .member-spec-val {
   flex: 1;
   font-weight: 700;
   color: var(--navy-900);
+}
+
+.member-subject-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+
+.member-subject-pill.is-it {
+  background: #ecfeff;
+  color: #0e7490;
+}
+
+.member-year-val {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-variant-numeric: tabular-nums;
 }
 
 .member-bio {
@@ -4786,5 +4810,86 @@ body {
 }
 
 .login-submit-btn:active {
+  filter: brightness(0.96);
+}
+
+/* ==========================================================================
+   V29: Home Activities Order & Visibility Manager Modal
+   ========================================================================== */
+
+.home-act-order-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.home-act-order-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  background: #fff;
+  transition: opacity 0.16s ease, background 0.16s ease, border-color 0.16s ease;
+}
+
+.home-act-order-row.is-hidden-home {
+  background: #f8fafc;
+  border-style: dashed;
+  opacity: 0.68;
+}
+
+.home-act-order-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+
+.home-act-order-info {
+  min-width: 0;
+}
+
+.home-act-order-name {
+  font-size: 0.94rem;
+  font-weight: 700;
+  color: var(--navy-950);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.home-act-order-meta {
+  font-size: 0.76rem;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+.home-act-vis-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 9px;
+  border: 1px solid #bfdbfe;
+  background: #eff6ff;
+  color: #1d4ed8;
+  font-size: 0.8rem;
+  font-weight: 700;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.home-act-vis-btn.is-off {
+  border-color: #cbd5e1;
+  background: #f1f5f9;
+  color: #64748b;
+}
+
+.home-act-vis-btn:hover {
   filter: brightness(0.96);
 }

@@ -305,6 +305,31 @@ function extractToken(req) {
   return m ? decodeURIComponent(m[1]) : null;
 }
 
+function parseJoinYearsMap(raw) {
+  if (!raw) return {};
+  try {
+    const obj = JSON.parse(String(raw));
+    return obj && typeof obj === "object" && !Array.isArray(obj) ? obj : {};
+  } catch {
+    return {};
+  }
+}
+
+async function saveMemberJoinYear(memberId, joinYear) {
+  const rows = await sbQuery("settings", "key=eq.member_join_years&select=value&limit=1");
+  const map = parseJoinYearsMap(rows && rows[0] ? rows[0].value : "");
+  const key = String(memberId);
+  const val = String(joinYear || "").trim();
+  if (val) map[key] = val;
+  else delete map[key];
+  await sbQuery("settings", "on_conflict=key", {
+    method: "POST",
+    prefer: "resolution=merge-duplicates",
+    body: [{ key: "member_join_years", value: JSON.stringify(map) }],
+  });
+  return val;
+}
+
 async function getCurrentUser(req) {
   const token = extractToken(req);
   if (!token) return null;
@@ -318,13 +343,15 @@ async function getCurrentUser(req) {
   if (!users || !users.length) return null;
   const u = users[0];
   if (u.member_id) {
-    const ms = await sbQuery(
-      "members",
-      `id=eq.${u.member_id}&select=avatar_url,subject,qualification,bio,position&limit=1`
-    );
+    const [ms, jyRows] = await Promise.all([
+      sbQuery("members", `id=eq.${u.member_id}&select=avatar_url,subject,qualification,bio,position&limit=1`),
+      sbQuery("settings", "key=eq.member_join_years&select=value&limit=1"),
+    ]);
     if (ms && ms.length) {
       Object.assign(u, ms[0]);
     }
+    const jyMap = parseJoinYearsMap(jyRows && jyRows[0] ? jyRows[0].value : "");
+    u.join_year = jyMap[String(u.member_id)] || "";
   }
   return u;
 }
@@ -496,13 +523,18 @@ export default async function handler(req, res) {
         const settings = {};
         for (const r of settingsRows || []) settings[r.key] = r.value;
         settings.school_year = realtime.current_school_year;
+        const jyMap = parseJoinYearsMap(settings.member_join_years);
+        const enrichedMembers = (members || []).map((m) => ({
+          ...m,
+          join_year: jyMap[String(m.id)] || "",
+        }));
         return sendJson(res, {
           cloud_mode: true,
           settings,
           realtime,
           activities: activities || [],
           doc_folders: docFolders || [],
-          members: members || [],
+          members: enrichedMembers,
           photos: photos || [],
         });
       }
@@ -714,6 +746,9 @@ export default async function handler(req, res) {
                 avatar_url: newAvatarUrl,
               },
             });
+            if (data.join_year !== undefined) {
+              await saveMemberJoinYear(user.member_id, data.join_year);
+            }
           }
         }
         await logAction(user, "Cập nhật hồ sơ cá nhân", fullName);
@@ -1121,6 +1156,11 @@ export default async function handler(req, res) {
           },
         });
         const m = createdMembers[0];
+        if (data.join_year !== undefined) {
+          m.join_year = await saveMemberJoinYear(m.id, data.join_year);
+        } else {
+          m.join_year = "";
+        }
 
         const allUsers = await sbQuery("users", "select=username");
         const existingSet = new Set((allUsers || []).map((x) => x.username.toLowerCase()));
@@ -1189,8 +1229,12 @@ export default async function handler(req, res) {
           method: "PATCH",
           body: { full_name: fullName, title: position },
         });
+        let savedJoinYear = "";
+        if (data.join_year !== undefined) {
+          savedJoinYear = await saveMemberJoinYear(mid, data.join_year);
+        }
         await logAction(user, "Cập nhật thông tin GV", fullName);
-        return sendJson(res, { member: updated[0] });
+        return sendJson(res, { member: { ...updated[0], join_year: savedJoinYear } });
       }
 
       // Admin: Create extra user account
@@ -1281,7 +1325,7 @@ export default async function handler(req, res) {
         const allowed = new Set([
           "department_name", "school_name", "slogan", "address", "phone", "email",
           "intro", "about_page_intro", "hero_desc", "about_quote", "about_photo_url",
-          "hero_photo_ids",
+          "hero_photo_ids", "home_activities_config",
         ]);
         const upserts = [];
         for (const [k, v] of Object.entries(data)) {
