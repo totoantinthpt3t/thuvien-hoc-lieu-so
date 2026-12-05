@@ -1,7 +1,23 @@
 import crypto from "node:crypto";
 
-const SUPABASE_URL = (process.env.SUPABASE_URL || "").replace(/\/+$/, "");
-const SUPABASE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || "";
+function normalizeSupabaseUrl(raw) {
+  const s = String(raw || "").trim();
+  if (!s) return "";
+  try {
+    const u = new URL(s.startsWith("http") ? s : `https://${s}`);
+    // Handle accidental dashboard URL: https://supabase.com/dashboard/project/<ref>/...
+    if (u.hostname === "supabase.com" || u.hostname === "app.supabase.com") {
+      const m = u.pathname.match(/\/project\/([a-z0-9]+)/i);
+      if (m) return `https://${m[1]}.supabase.co`;
+    }
+    return u.origin;
+  } catch {
+    return s.replace(/\/+$/, "");
+  }
+}
+
+const SUPABASE_URL = normalizeSupabaseUrl(process.env.SUPABASE_URL);
+const SUPABASE_KEY = String(process.env.SUPABASE_SERVICE_ROLE_KEY || "").trim();
 
 const ALLOWED_PHOTO_EXT = new Set([".jpg", ".jpeg", ".png", ".webp", ".gif"]);
 const ALLOWED_DOC_EXT = new Set([
