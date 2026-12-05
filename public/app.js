@@ -2979,7 +2979,16 @@ function bindEvents() {
   });
 
   // Modals
-  $("#openLoginBtn").addEventListener("click", () => openModal("loginModal"));
+  $("#openLoginBtn").addEventListener("click", () => {
+    const pwd = $("#loginPassword");
+    if (pwd) pwd.type = "password";
+    openModal("loginModal");
+  });
+  $("#loginPwdToggleBtn")?.addEventListener("click", () => {
+    const pwd = $("#loginPassword");
+    if (!pwd) return;
+    pwd.type = pwd.type === "password" ? "text" : "password";
+  });
   $("#adminOpenAddMemberBtn").addEventListener("click", () => openMemberModal(null));
   $("#openActivityEditorBtn").addEventListener("click", () => openActivityEditor());
   $("#openUploadDocBtn").addEventListener("click", () => openDocModal(null));
