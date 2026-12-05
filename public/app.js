@@ -1932,7 +1932,7 @@ function openDocModal(docId = null) {
     $("#docContentInput").value = d.content || "";
     state.docEditExistingFiles = getDocFiles(d).map((f) => ({ ...f }));
   } else {
-    $("#docModalTitle").textContent = "Đăng tải Tài liệu / Biên bản / Chuyên đề";
+    $("#docModalTitle").textContent = "Tải tài liệu";
     $("#docSubmitBtn").textContent = "Lưu vào Kho học liệu";
     $("#docIdInput").value = "";
     renderDocCategorySegs(state.docTreeCat !== "all" ? state.docTreeCat : defaultCat);
@@ -2122,8 +2122,6 @@ function openDocDetail(docId) {
     <span>Người đăng: <strong>${escapeHtml(d.uploaded_by_name)}</strong></span>
   `;
 
-  $("#detailViewNewTabBtn").href = `/doc-viewer/${d.id}`;
-
   const filesHtml = docFiles.length
     ? `<div class="doc-detail-files">${docFiles
         .map(
@@ -2131,8 +2129,7 @@ function openDocDetail(docId) {
           <div class="doc-file-preview-row">
             <span class="doc-file-preview-name" title="${escapeHtml(f.name)}">${idx + 1}. ${escapeHtml(f.name)}</span>
             <div class="doc-file-preview-actions">
-              <a class="btn-modal-cancel" style="padding:4px 10px; font-size:0.78rem; text-decoration:none;" href="/doc-viewer/${d.id}?file=${idx}" target="_blank" rel="noopener">Xem</a>
-              <a class="btn-modal-cancel" style="padding:4px 10px; font-size:0.78rem; text-decoration:none;" href="${escapeHtml(f.url)}" download="${escapeHtml(f.name)}" target="_blank" rel="noopener">Tải về</a>
+              <a class="btn-modal-cancel" style="padding:4px 12px; font-size:0.8rem; text-decoration:none;" href="/doc-viewer/${d.id}?file=${idx}" target="_blank" rel="noopener">Xem</a>
             </div>
           </div>`
         )

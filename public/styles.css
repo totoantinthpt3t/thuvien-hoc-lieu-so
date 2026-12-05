@@ -2924,7 +2924,7 @@ body.modal-open {
 
 .docs-explorer-layout {
   display: grid;
-  grid-template-columns: 276px 1fr;
+  grid-template-columns: 296px 1fr;
   gap: 24px;
   align-items: start;
 }
@@ -3012,8 +3012,16 @@ body.modal-open {
   display: none;
 }
 
+.tree-node-btn > span:not(.tree-caret):not(.tree-count-badge) {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
 .tree-count-badge {
   margin-left: auto;
+  flex-shrink: 0;
   font-size: 0.72rem;
   font-weight: 700;
   color: var(--text-muted);
